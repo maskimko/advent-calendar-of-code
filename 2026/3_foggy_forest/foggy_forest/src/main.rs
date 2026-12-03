@@ -74,8 +74,8 @@ fn get_edge_vectors(coord: Coordinate, length: usize) -> Vec<Coordinate> {
         return vec![];
     }
     let mut second_ends: Vec<Coordinate> = vec![];
-    for j in (coord.0 + 1)..length {
-        for k in coord.1..length {
+    for j in (coord.0)..length {
+        for k in (coord.1 + 1)..length {
             second_ends.push((j, k));
         }
     }
@@ -91,9 +91,9 @@ fn try_coordinate(x: i16, y: i16, length: usize) -> Option<Coordinate> {
 }
 fn validate_coordinate(coord: Coordinate, length: usize) -> Option<Coordinate> {
     if coord.0 >= length || coord.1 >= length {
-        Some(coord)
-    } else {
         None
+    } else {
+        Some(coord)
     }
 }
 fn get_square_coords_rotated(
@@ -108,12 +108,21 @@ fn get_square_coords_rotated(
 
     let delta_x: i16 = top_right.0 as i16 - top_left.0 as i16;
     let delta_y: i16 = top_right.1 as i16 - top_left.1 as i16;
-    let bottom_left_x = top_right.0 as i16 - delta_y;
-    let bottom_left_y = top_right.1 as i16 + delta_x;
-
+    let delta_90_degree_x = -delta_x;
+    let delta_90_degree_y = delta_y;
+    let bottom_left_x = top_left.0 as i16 + delta_90_degree_y;
+    let bottom_left_y = top_left.1 as i16 + delta_90_degree_x;
+    debug!(
+        "possible coordinate bottom left [{}:{}]",
+        bottom_left_x, bottom_left_y
+    );
     let bottom_left = try_coordinate(bottom_left_x, bottom_left_y, length)?;
-    let bottom_right_x = bottom_left_x + delta_y;
-    let bottom_right_y = bottom_left_y + delta_x;
+    let bottom_right_x = bottom_left_x + delta_x;
+    let bottom_right_y = bottom_left_y + delta_y;
+    debug!(
+        "possible coordinate bottom right [{}:{}]",
+        bottom_right_x, bottom_right_y
+    );
     let bottom_right = try_coordinate(bottom_right_x, bottom_right_y, length)?;
     Some((top_left, top_right, bottom_left, bottom_right))
 }
@@ -216,7 +225,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use crate::{analyze, read_input, verify_grid};
+    use crate::{
+        analyze, get_edge_vectors, get_square_coords_rotated, read_input, try_coordinate,
+        validate_coordinate, verify_grid,
+    };
 
     #[test]
     fn test_1_no_rotation() {
@@ -342,5 +354,110 @@ mod tests {
             let result = analyze(input, true);
             assert_eq!(expected, result);
         }
+    }
+    #[test]
+    fn test_get_edge_vectors() {
+        let result_1 = get_edge_vectors((0, 0), 2);
+        assert_eq!(result_1, vec![(0, 1), (1, 1)]);
+    }
+    #[test]
+    fn test_get_edge_vectors_6() {
+        let result_1 = get_edge_vectors((0, 2), 6);
+        assert_eq!(
+            result_1,
+            vec![
+                (0, 3),
+                (0, 4),
+                (0, 5),
+                (1, 3),
+                (1, 4),
+                (1, 5),
+                (2, 3),
+                (2, 4),
+                (2, 5),
+                (3, 3),
+                (3, 4),
+                (3, 5),
+                (4, 3),
+                (4, 4),
+                (4, 5),
+                (5, 3),
+                (5, 4),
+                (5, 5)
+            ]
+        );
+    }
+    #[test]
+    fn test_get_edge_vectors_none() {
+        let result_1 = get_edge_vectors((1, 1), 2);
+        assert_eq!(result_1, vec![]);
+        let result_2 = get_edge_vectors((0, 1), 2);
+        assert_eq!(result_2, vec![]);
+        let result_3 = get_edge_vectors((1, 0), 2);
+        assert_eq!(result_3, vec![]);
+    }
+    #[test]
+    fn test_validate_coordinate() {
+        let result_1 = validate_coordinate((0, 1), 2);
+        assert_eq!(result_1, Some((0, 1)));
+        let result_2 = validate_coordinate((1, 1), 2);
+        assert_eq!(result_2, Some((1, 1)));
+        let result_3 = validate_coordinate((1, 0), 2);
+        assert_eq!(result_3, Some((1, 0)));
+    }
+    #[test]
+    fn test_validate_coordinate_invalid() {
+        let result_1 = validate_coordinate((0, 2), 2);
+        assert_eq!(result_1, None);
+        let result_2 = validate_coordinate((3, 1), 2);
+        assert_eq!(result_2, None);
+        let result_3 = validate_coordinate((1, 5), 4);
+        assert_eq!(result_3, None);
+    }
+    #[test]
+    fn test_try_coordinate() {
+        let result_1 = try_coordinate(0, 1, 2);
+        assert_eq!(result_1, Some((0, 1)));
+    }
+    #[test]
+    fn test_try_coordinate_invalid() {
+        let result_1 = try_coordinate(3, 1, 2);
+        assert_eq!(result_1, None);
+        let result_2 = try_coordinate(-2, 1, 3);
+        assert_eq!(result_2, None);
+    }
+    #[test]
+    fn test_get_square_coords_rotated_none_2() {
+        let result = get_square_coords_rotated((0, 0), (1, 1), 2);
+        assert_eq!(result, None);
+    }
+    #[test]
+    fn test_get_square_coords_rotated_2() {
+        let result = get_square_coords_rotated((0, 0), (0, 1), 2);
+        assert_eq!(result, Some(((0, 0), (0, 1), (1, 0), (1, 1))));
+        let result = get_square_coords_rotated((0, 0), (0, 2), 3);
+        assert_eq!(result, Some(((0, 0), (0, 2), (2, 0), (2, 2))));
+    }
+    #[test]
+    fn test_get_square_coords_rotated_3() {
+        let result = get_square_coords_rotated((0, 1), (1, 2), 3);
+        assert_eq!(result, Some(((0, 1), (1, 2), (1, 0), (2, 1))));
+    }
+    #[test]
+    fn test_get_square_coords_rotated_none_3() {
+        let result = get_square_coords_rotated((0, 0), (1, 1), 3);
+        assert_eq!(result, None);
+    }
+    #[test]
+    fn test_get_square_coords_rotated_6() {
+        let result = get_square_coords_rotated((0, 2), (2, 5), 6);
+        assert_eq!(result, Some(((0, 2), (2, 5), (3, 0), (5, 3))));
+    }
+    #[test]
+    fn test_get_square_coords_rotated_none_6() {
+        let result = get_square_coords_rotated((0, 2), (2, 5), 3);
+        assert_eq!(result, None);
+        let result = get_square_coords_rotated((0, 2), (4, 5), 6);
+        assert_eq!(result, None);
     }
 }
