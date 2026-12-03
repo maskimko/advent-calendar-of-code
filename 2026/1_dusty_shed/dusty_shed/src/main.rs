@@ -5,7 +5,6 @@ use std::fs::read_to_string;
 use std::io::{self, BufRead};
 use std::process::exit;
 use std::result::Result;
-use std::{env, path};
 
 #[derive(Parser, Debug)]
 #[command(version, about = "Top/bottom N most frequent values multiplied", long_about = None)]
