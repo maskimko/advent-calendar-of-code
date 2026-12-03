@@ -1,4 +1,6 @@
 use clap::Parser;
+use env_logger::Env;
+use log::{debug, error};
 use std::error::Error;
 use std::fs::File;
 use std::io::{self, BufRead};
@@ -188,25 +190,27 @@ fn main() {
     let args = Args::parse();
 
     if args.verbose {
-        println!("Reading input from file: {}", args.input);
+        env_logger::Builder::from_env(Env::default().default_filter_or("debug")).init();
+    } else {
+        env_logger::init();
     }
+
+    debug!("Reading input from file: {}", args.input);
     if let Ok(grid) = read_input(&args.input) {
-        if args.verbose {
-            print_input(&grid);
-        }
+        print_input(&grid);
         if !verify_grid(&grid) {
-            eprintln!(
+            error!(
                 "grid verification failed. It contains other than {} and {} characters",
                 TREE, GROUND
             );
             exit(1);
-        } else if args.verbose {
-            println!("OK grid verification passed")
+        } else {
+            debug!("OK grid verification passed")
         }
         let result = analyze(grid, args.rotated);
         println!("Found {} squares.", result);
     } else {
-        eprintln!("error");
+        error!("error reading input");
     }
 }
 
