@@ -29,9 +29,9 @@ where
     let file = File::open(filename)?;
     Ok(io::BufReader::new(file).lines())
 }
-fn read_input(file: String) -> Result<Vec<Vec<char>>, Box<dyn Error>> {
+fn read_input(file: &str) -> Result<Vec<Vec<char>>, Box<dyn Error>> {
     let mut grid: Vec<Vec<char>> = vec![];
-    if let Ok(lines) = read_lines(&file) {
+    if let Ok(lines) = read_lines(file) {
         let mut expected_len: Option<usize> = None;
         for line in lines {
             let line = line?;
@@ -123,7 +123,7 @@ fn main() {
     if args.verbose {
         println!("Reading input from file: {}", args.input);
     }
-    if let Ok(grid) = read_input(args.input) {
+    if let Ok(grid) = read_input(&args.input) {
         if args.verbose {
             print_input(&grid);
         }
@@ -140,5 +140,76 @@ fn main() {
         println!("Found {} squares.", result);
     } else {
         eprintln!("error");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{analyze, read_input, verify_grid};
+
+    #[test]
+    fn test_1_no_rotation() {
+        let input_files = [
+            "../test_input_1_square.1.txt",
+            "../test_input_1_square.2.txt",
+            "../test_input_1_square.3.txt",
+            "../test_input_1_square.4.txt",
+        ];
+        let expected = 1;
+        for file in input_files.iter() {
+            let input = read_input(file);
+            assert!(input.is_ok());
+            let input = input.unwrap();
+            assert!(verify_grid(&input));
+            let result = analyze(input);
+            assert_eq!(expected, result);
+        }
+    }
+    #[test]
+    fn test_2_no_rotation() {
+        let input_files = [
+            "../test_input_2_square.1.txt",
+            "../test_input_2_square.2.txt",
+            "../test_input_2_square.3.txt",
+            "../test_input_2_square.4.txt",
+        ];
+        let expected = 2;
+        for file in input_files.iter() {
+            let input = read_input(file);
+            assert!(input.is_ok());
+            let input = input.unwrap();
+            assert!(verify_grid(&input));
+            let result = analyze(input);
+            assert_eq!(expected, result);
+        }
+    }
+    #[test]
+    fn test_5_no_rotation() {
+        let input_files = ["../test_input_5_square.1.txt"];
+        let expected = 5;
+        for file in input_files.iter() {
+            let input = read_input(file);
+            if let Err(ref e) = input {
+                eprintln!("{}", e);
+            }
+            assert!(input.is_ok());
+            let input = input.unwrap();
+            assert!(verify_grid(&input));
+            let result = analyze(input);
+            assert_eq!(expected, result);
+        }
+    }
+    #[test]
+    fn test_30_no_rotation() {
+        let input_files = ["../test_input_30_square.1.txt"];
+        let expected = 30;
+        for file in input_files.iter() {
+            let input = read_input(file);
+            assert!(input.is_ok());
+            let input = input.unwrap();
+            assert!(verify_grid(&input));
+            let result = analyze(input);
+            assert_eq!(expected, result);
+        }
     }
 }
