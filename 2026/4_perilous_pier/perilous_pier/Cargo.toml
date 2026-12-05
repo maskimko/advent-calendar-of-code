@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+log = "0.4.35"
+simple-logging = "2.0.2"

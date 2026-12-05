@@ -1,7 +1,11 @@
 use clap::Parser;
+use log::LevelFilter;
+use log::{debug, error, info};
+use std::collections::VecDeque;
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::process::exit;
 
 const PATTERN: &'static str = "roygbv";
 const WILDCARD: char = '?';
@@ -10,6 +14,9 @@ const WILDCARD: char = '?';
 struct Args {
     #[arg(short, long, help = "Display verbose output")]
     verbose: bool,
+
+    #[arg(short = '1', long, help = "merge all input to be one line")]
+    oneline: bool,
 
     #[arg(help = "Input file")]
     file: String,
@@ -47,7 +54,83 @@ fn validate_pattern(sample: &str, barcode: &str) -> bool {
     }
     true
 }
-fn search_pattern(initial: String, barcode: &str) -> Option<String> {
+fn discard_search(to_check: &str, barcode: &str) -> bool {
+    // returns true if the search does not make any sense
+    if to_check.len() > barcode.len() {
+        debug!("something wrong, string to check length is bigger than barcode lenght. This is definitely wrong!");
+        return true;
+    }
+    for (i, c) in to_check.chars().enumerate() {
+        let b_char = barcode.chars().nth(i).unwrap();
+        if c != b_char && b_char != WILDCARD {
+            return true;
+        }
+    }
+    false
+}
+fn search_pattern_bfs(initial: String, barcode: &str) -> Option<String> {
+    // search the pattern broad first
+    let mut found: Option<String> = None;
+    let mut queue: VecDeque<String> = VecDeque::new();
+    queue.push_back(initial);
+    loop {
+        let to_check = queue.pop_front();
+        if to_check.is_none() {
+            debug!("queue is empty");
+            break;
+        }
+        let to_check = to_check.unwrap();
+        let to_check_len = to_check.len();
+        if to_check_len > barcode.len() {
+            break;
+        }
+        let validation_result = validate_pattern(&to_check, barcode);
+        if validation_result {
+            match found {
+                None => {
+                    info!("found new valid pattern '{}' for the first time", &to_check);
+                    found = Some(to_check);
+                    break;
+                }
+                Some(r) if r.len() > to_check_len => {
+                    info!("found a shorter valid pattern '{}'", &to_check);
+                    found = Some(to_check);
+                    break;
+                }
+                Some(_) => {
+                    debug!("another valid pattern, that does not worth updating");
+                }
+            };
+        } else {
+            if discard_search(&to_check, barcode) {
+                debug!("pruning branch {}", &to_check);
+                continue;
+            }
+            let b_char = barcode.chars().nth(to_check_len);
+            match b_char {
+                None => {
+                    debug!("reached the end of barcode")
+                }
+                Some(c) => match c {
+                    _ if PATTERN.contains(c) => {
+                        queue.push_back(format!("{}{}", to_check, c));
+                    }
+                    '?' => {
+                        for p in PATTERN.chars() {
+                            queue.push_back(format!("{}{}", to_check, p));
+                        }
+                    }
+                    _ => {
+                        error!("got invalid character {} in barcode", c);
+                        exit(1);
+                    }
+                },
+            }
+        }
+    }
+    found
+}
+fn search_pattern_dfs(initial: String, barcode: &str) -> Option<String> {
     // search for the repetition pattern, incrementing the length of it gradually, given initial
     // pattern
     if initial.len() >= barcode.len() {
@@ -73,7 +156,7 @@ fn search_pattern(initial: String, barcode: &str) -> Option<String> {
                         found = Some(to_check);
                     }
                 } else {
-                    if let Some(w) = search_pattern(to_check, barcode) {
+                    if let Some(w) = search_pattern_dfs(to_check, barcode) {
                         if found.is_none() || w.len() < found.as_ref().map(|f| f.len()).unwrap() {
                             found = Some(w);
                         }
@@ -90,7 +173,7 @@ fn search_pattern(initial: String, barcode: &str) -> Option<String> {
                     found = Some(to_check);
                 }
             } else {
-                if let Some(w) = search_pattern(to_check, barcode) {
+                if let Some(w) = search_pattern_dfs(to_check, barcode) {
                     if found.is_none() || w.len() < found.as_ref().map(|f| f.len()).unwrap() {
                         found = Some(w);
                     }
@@ -106,7 +189,7 @@ fn search_pattern(initial: String, barcode: &str) -> Option<String> {
 fn process_bar_code(barcode: &str) -> Option<String> {
     // accepts broken barcode, and returns miniman possible program to fix it
     let barcode = validate_barcode(barcode)?;
-    search_pattern(String::new(), &barcode)
+    search_pattern_dfs(String::new(), &barcode)
 }
 fn validate_barcode(barcode: &str) -> Option<String> {
     // returns Some(String barcode) if the barcode is valid, and None if it is not valid
@@ -120,27 +203,47 @@ fn validate_barcode(barcode: &str) -> Option<String> {
     }
     Some(barcode.to_string())
 }
-fn process_input(input: Vec<String>) -> usize {
+fn onelinearize(input: Vec<String>) -> String {
+    input
+        .into_iter()
+        .reduce(|acc, s| acc + &s)
+        .expect("make one line should not give any errors")
+}
+fn process_input(input: Vec<String>, oneliner: bool) -> usize {
     let mut counter: usize = 0;
-    for line in input {
-        let program = process_bar_code(&line);
+    if oneliner {
+        let bigline: String = onelinearize(input);
+        let program = validate_barcode(&bigline)
+            .as_ref()
+            .and_then(|b| search_pattern_bfs(String::new(), b));
         if let Some(p) = program {
             counter += p.len();
+        }
+    } else {
+        for line in input {
+            let program = process_bar_code(&line);
+            if let Some(p) = program {
+                counter += p.len();
+            }
         }
     }
     counter
 }
 fn main() {
     let args = Args::parse();
+    if args.verbose {
+        simple_logging::log_to_stderr(LevelFilter::Debug);
+    }
+
     let lines: Vec<String> = read_input(&args.file).expect("should be able to read the file");
-    let result = process_input(lines);
+    let result = process_input(lines, args.oneline);
     println!("Result: {}", result);
 }
 #[cfg(test)]
 mod tests {
     use crate::{
-        process_bar_code, process_input, read_input, search_pattern, validate_barcode,
-        validate_pattern,
+        discard_search, onelinearize, process_bar_code, process_input, read_input,
+        search_pattern_bfs, search_pattern_dfs, validate_barcode, validate_pattern,
     };
 
     #[test]
@@ -199,27 +302,27 @@ mod tests {
         assert!(!result);
     }
     #[test]
-    fn test_search_pattern_known() {
+    fn test_search_pattern_dfs_known() {
         let barcode = "rgbrgbrgbr";
-        let result = search_pattern(String::new(), barcode);
+        let result = search_pattern_dfs(String::new(), barcode);
 
         assert_eq!(result, Some("rgb".to_string()));
         let barcode = "??b?????";
-        let result = search_pattern(String::new(), barcode);
+        let result = search_pattern_dfs(String::new(), barcode);
         assert!(result.is_some());
         let result = result.unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result, "b".to_string());
     }
     #[test]
-    fn test_search_pattern_unknown() {
+    fn test_search_pattern_dfs_unknown() {
         let barcode = "o??v???y";
-        let result = search_pattern(String::new(), barcode);
+        let result = search_pattern_dfs(String::new(), barcode);
         assert!(result.is_some());
         let result = result.unwrap();
         assert_eq!(result.len(), 5);
         let barcode = "??bg?v??";
-        let result = search_pattern(String::new(), barcode);
+        let result = search_pattern_dfs(String::new(), barcode);
         assert!(result.is_some());
         let result = result.unwrap();
         assert_eq!(result.len(), 4);
@@ -228,14 +331,95 @@ mod tests {
     fn test_process_input_1() {
         let input_file = "../test_input_1.txt";
         let lines: Vec<String> = read_input(input_file).expect("should be able to read the file");
-        let result = process_input(lines);
+        let result = process_input(lines, false);
         assert_eq!(result, 3);
     }
     #[test]
     fn test_process_input_16() {
         let input_file = "../test_input_16.txt";
         let lines: Vec<String> = read_input(input_file).expect("should be able to read the file");
-        let result = process_input(lines);
+        let result = process_input(lines, false);
         assert_eq!(result, 16);
+    }
+    #[test]
+    fn test_onelinearize() {
+        let input = vec!["one", "two", "three", "", "four"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let result = onelinearize(input);
+        assert_eq!(result, "onetwothreefour");
+    }
+    #[test]
+    fn test_onelinearize_patterns() {
+        let input = vec![
+            "rro??", "?g", "?g???", "??r?????", "??g?", "??", "yy?v?o", "???v", "b?g??",
+            "?y??v?or", "????r?o", "??", "?????", "?r??v?r",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let result = onelinearize(input);
+        assert_eq!(
+            result,
+            "rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r"
+        );
+    }
+    #[test]
+    fn test_search_pattern_bfs_known() {
+        let barcode = "rgbrgbrgbr";
+        let result = search_pattern_bfs(String::new(), barcode);
+
+        assert_eq!(result, Some("rgb".to_string()));
+        let barcode = "??b?????";
+        let result = search_pattern_bfs(String::new(), barcode);
+        assert!(result.is_some());
+        let result = result.unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result, "b".to_string());
+    }
+    #[test]
+    fn test_search_pattern_bfs_unknown() {
+        let barcode = "o??v???y";
+        let result = search_pattern_bfs(String::new(), barcode);
+        assert!(result.is_some());
+        let result = result.unwrap();
+        assert_eq!(result.len(), 5);
+        let barcode = "??bg?v??";
+        let result = search_pattern_bfs(String::new(), barcode);
+        assert!(result.is_some());
+        let result = result.unwrap();
+        assert_eq!(result.len(), 4);
+    }
+    #[test]
+    fn test_search_pattern_bfs_short_unknown() {
+        let barcode = "?ro?";
+        let result = search_pattern_bfs(String::new(), barcode);
+        assert!(result.is_some());
+        let result = result.unwrap();
+        assert_eq!(result.len(), 2);
+        assert_eq!(result, "or");
+    }
+    #[test]
+    fn test_search_pattern_bfs_long_unknown() {
+        let barcode = "rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r";
+        let result = search_pattern_bfs(String::new(), barcode);
+        assert!(result.is_some());
+        let result = result.unwrap();
+        assert_eq!(result.len(), 16);
+    }
+    #[test]
+    fn test_discard_search() {
+        let barcode = "rro???g?";
+        let result = discard_search("r", barcode);
+        assert!(!result);
+        let result = discard_search("o", barcode);
+        assert!(result);
+        let result = discard_search("rrcv", barcode);
+        assert!(result);
+        let result = discard_search("rro", barcode);
+        assert!(!result);
+        let result = discard_search("rrovvvgv", barcode);
+        assert!(!result);
     }
 }
