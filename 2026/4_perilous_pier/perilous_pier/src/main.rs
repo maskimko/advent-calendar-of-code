@@ -57,9 +57,10 @@ fn validate_pattern(sample: &str, barcode: &str) -> bool {
 fn discard_search(to_check: &str, barcode: &str) -> bool {
     // returns true if the search does not make any sense
     if to_check.len() > barcode.len() {
-        debug!("something wrong, string to check length is bigger than barcode lenght. This is definitely wrong!");
+        debug!("something wrong, string to check length is bigger than barcode length. This is definitely wrong!");
         return true;
     }
+    //let repeat_ratio = barcode.len() / to_check(len);
     for (i, c) in to_check.chars().enumerate() {
         let b_char = barcode.chars().nth(i).unwrap();
         if c != b_char && b_char != WILDCARD {
