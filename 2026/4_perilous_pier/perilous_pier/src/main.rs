@@ -54,6 +54,45 @@ fn validate_pattern(sample: &str, barcode: &str) -> bool {
     }
     true
 }
+fn search_pattern_offset_len(barcode: &str, step: usize, offset: Option<usize>) -> Option<usize> {
+    // Probes the len of the patter repetition
+    let char_set: Vec<char> = barcode
+        .chars()
+        .skip(offset.unwrap_or(0))
+        .step_by(step)
+        .filter(|c| *c != WILDCARD)
+        .collect();
+    let mut cs_iter = char_set.iter();
+    if char_set.is_empty() {
+        // means all elements are wildcards, so we can return step as a pattern len
+        return Some(step);
+    }
+    let first = cs_iter.next()?;
+    if cs_iter.all(|c| c == first) {
+        Some(step)
+    } else {
+        None
+    }
+}
+fn search_pattern_len(barcode: &str) -> Option<usize> {
+    for step in 1..=barcode.len() {
+        match search_pattern_offset_len(barcode, step, Some(0)) {
+            None => continue,
+            Some(l) => {
+                //Check the rest of the pattern length
+                let mut probe_result = true;
+                for o in 1..=(step - 1) {
+                    probe_result =
+                        probe_result && search_pattern_offset_len(barcode, step, Some(o)).is_some();
+                }
+                if probe_result {
+                    return Some(l);
+                }
+            }
+        }
+    }
+    None
+}
 fn discard_search(to_check: &str, barcode: &str) -> bool {
     // returns true if the search does not make any sense
     if to_check.len() > barcode.len() {
@@ -69,6 +108,7 @@ fn discard_search(to_check: &str, barcode: &str) -> bool {
     }
     false
 }
+#[allow(unused)]
 fn search_pattern_bfs(initial: String, barcode: &str) -> Option<String> {
     // search the pattern broad first
     let mut found: Option<String> = None;
@@ -214,11 +254,11 @@ fn process_input(input: Vec<String>, oneliner: bool) -> usize {
     let mut counter: usize = 0;
     if oneliner {
         let bigline: String = onelinearize(input);
-        let program = validate_barcode(&bigline)
+        let program_len = validate_barcode(&bigline)
             .as_ref()
-            .and_then(|b| search_pattern_bfs(String::new(), b));
-        if let Some(p) = program {
-            counter += p.len();
+            .and_then(|b| search_pattern_len(b));
+        if let Some(l) = program_len {
+            counter += l;
         }
     } else {
         for line in input {
@@ -244,7 +284,8 @@ fn main() {
 mod tests {
     use crate::{
         discard_search, onelinearize, process_bar_code, process_input, read_input,
-        search_pattern_bfs, search_pattern_dfs, validate_barcode, validate_pattern,
+        search_pattern_bfs, search_pattern_dfs, search_pattern_len, search_pattern_offset_len,
+        validate_barcode, validate_pattern,
     };
 
     #[test]
@@ -401,13 +442,21 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result, "or");
     }
+    // Commented out, because it take too long to calculate it with BFS
+    //#[test]
+    //fn test_search_pattern_bfs_long_unknown() {
+    //    let barcode = "rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r";
+    //    let result = search_pattern_bfs(String::new(), barcode);
+    //    assert!(result.is_some());
+    //    let result = result.unwrap();
+    //    assert_eq!(result.len(), 16);
+    //}
     #[test]
-    fn test_search_pattern_bfs_long_unknown() {
+    fn test_search_pattern_len_long_unknown() {
         let barcode = "rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r";
-        let result = search_pattern_bfs(String::new(), barcode);
+        let result = search_pattern_len(barcode);
         assert!(result.is_some());
-        let result = result.unwrap();
-        assert_eq!(result.len(), 16);
+        assert_eq!(result, Some(16));
     }
     #[test]
     fn test_discard_search() {
@@ -422,5 +471,109 @@ mod tests {
         assert!(!result);
         let result = discard_search("rrovvvgv", barcode);
         assert!(!result);
+    }
+    #[test]
+    fn test_search_pattern_len() {
+        let barcode = "rrrrr";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(1));
+        let barcode = "ovovovov";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(2));
+        let barcode = "obgobgobg";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(3));
+        let barcode = "rbyov";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(barcode.len()));
+    }
+    #[test]
+    fn test_search_pattern_len_with_unknowns() {
+        let barcode = "??bg?v??";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(4));
+        let barcode = "???";
+        let pattern_len = search_pattern_len(barcode);
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(1));
+    }
+    #[test]
+    fn test_search_pattern_offset_len() {
+        let barcode = "rrrrr";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(1));
+        let barcode = "ovovovov";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, 2, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(2));
+        let pattern_len = search_pattern_offset_len(barcode, 2, Some(1));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(2));
+        let barcode = "obgobgobg";
+        let pattern_len = search_pattern_offset_len(barcode, 3, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(3));
+        let barcode = "rbyov";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, barcode.len(), Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(barcode.len()));
+    }
+    #[test]
+    fn test_search_pattern_offset_len_with_unknowns() {
+        let barcode = "rr??r";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(1));
+        let barcode = "?vo???ov";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, 2, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(2));
+        let pattern_len = search_pattern_offset_len(barcode, 2, Some(1));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(2));
+        let barcode = "???ob???g";
+        let pattern_len = search_pattern_offset_len(barcode, 3, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(3));
+        let barcode = "r?yov";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, barcode.len(), Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(barcode.len()));
+        let barcode = "??bg?v??";
+        let pattern_len = search_pattern_offset_len(barcode, 1, Some(0));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, 2, Some(1));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, 3, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(3));
+        let pattern_len = search_pattern_offset_len(barcode, 3, Some(2));
+        assert!(pattern_len.is_none());
+        let pattern_len = search_pattern_offset_len(barcode, 4, Some(0));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(4));
+        let pattern_len = search_pattern_offset_len(barcode, 4, Some(1));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(4));
+        let pattern_len = search_pattern_offset_len(barcode, 4, Some(2));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(4));
+        let pattern_len = search_pattern_offset_len(barcode, 4, Some(3));
+        assert!(pattern_len.is_some());
+        assert_eq!(pattern_len, Some(4));
     }
 }
