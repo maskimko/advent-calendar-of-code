@@ -229,11 +229,10 @@ fn map_sequences(sequences: &Vec<Vec<Button>>) -> HashMap<u32, Vec<Button>> {
     }
     mapping
 }
-fn solve(button_set: Vec<Button>, num_presses: u8) -> Option<HashMap<u32, Vec<Button>>> {
-    let result = permutate_times(&button_set, num_presses)
+fn solve_part1(button_set: Vec<Button>, num_presses: u8) -> Option<HashMap<u32, Vec<Button>>> {
+    permutate_times(&button_set, num_presses)
         .as_ref()
-        .and_then(|p| Some(map_sequences(p)));
-    result
+        .map(map_sequences)
 }
 fn main() {
     let args = Args::parse();
@@ -241,7 +240,7 @@ fn main() {
         Ok(buttons) => {
             println!("Got input");
             buttons.iter().for_each(|b| print!("{} ", b));
-            match solve(buttons, 3) {
+            match solve_part1(buttons, 3) {
                 Some(result) => {
                     println!("\nGot results:");
                     let mut sorted: Vec<_> = result.iter().collect();
@@ -275,7 +274,7 @@ mod tests {
     use std::fs::read_to_string;
     use std::str::FromStr;
 
-    use crate::{calculate_result, permutate_times, read_input, solve};
+    use crate::{calculate_result, permutate_times, read_input, solve_part1};
     use crate::{Button, BKSP, OCT};
 
     #[test]
@@ -385,7 +384,7 @@ mod tests {
     #[test]
     fn test_input_part_1() {
         let buttons = read_input("../test_input.txt").expect("input exists and can be parsed");
-        let result = solve(buttons, 3)
+        let result = solve_part1(buttons, 3)
             .expect("solution should exist")
             .iter()
             .fold(0, |acc, (k, _)| acc + k);
