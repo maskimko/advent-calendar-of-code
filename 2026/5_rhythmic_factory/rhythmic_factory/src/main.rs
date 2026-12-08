@@ -272,9 +272,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::read_to_string;
     use std::str::FromStr;
 
-    use crate::{calculate_result, permutate_times};
+    use crate::{calculate_result, permutate_times, read_input, solve};
     use crate::{Button, BKSP, OCT};
 
     #[test]
@@ -380,5 +381,14 @@ mod tests {
         ];
         let result = calculate_result(&sequence);
         assert_eq!(result, 1);
+    }
+    #[test]
+    fn test_input_part_1() {
+        let buttons = read_input("../test_input.txt").expect("input exists and can be parsed");
+        let result = solve(buttons, 3)
+            .expect("solution should exist")
+            .iter()
+            .fold(0, |acc, (k, _)| acc + k);
+        assert_eq!(result, 4268);
     }
 }
