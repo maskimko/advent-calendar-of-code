@@ -1,9 +1,9 @@
 use clap::Parser;
 use core::fmt;
 use regex::{regex, Regex};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs::read_to_string;
-use std::mem::uninitialized;
 use std::process::exit;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -189,7 +189,9 @@ fn read_input(file: &str) -> Result<Vec<Button>, Box<dyn Error>> {
     Ok(buttons)
 }
 fn calculate_result(sequence: &Vec<Button>) -> u32 {
-    unimplemented!();
+    let mut value = 0;
+    sequence.iter().for_each(|b| value = b.apply(value));
+    value
 }
 fn permutate_times(buttons: &Vec<Button>, times: u8) -> Option<Vec<Vec<Button>>> {
     if times == 0 {
@@ -215,12 +217,51 @@ fn permutate_times(buttons: &Vec<Button>, times: u8) -> Option<Vec<Vec<Button>>>
     }
     Some(result)
 }
+fn map_sequences(sequences: &Vec<Vec<Button>>) -> HashMap<u32, Vec<Button>> {
+    let mut mapping: HashMap<u32, Vec<Button>> = HashMap::new();
+    mapping.insert(0, vec![]);
+    for seq in sequences {
+        let value = calculate_result(seq);
+        let existing = mapping.entry(value).or_insert(seq.clone());
+        if existing.len() > seq.len() {
+            mapping.insert(value, seq.clone());
+        }
+    }
+    mapping
+}
+fn solve(button_set: Vec<Button>, num_presses: u8) -> Option<HashMap<u32, Vec<Button>>> {
+    let result = permutate_times(&button_set, num_presses)
+        .as_ref()
+        .and_then(|p| Some(map_sequences(p)));
+    result
+}
 fn main() {
     let args = Args::parse();
     match read_input(&args.input) {
         Ok(buttons) => {
-            println!("Got results");
-            buttons.iter().for_each(|b| println!("{}", b));
+            println!("Got input");
+            buttons.iter().for_each(|b| print!("{} ", b));
+            match solve(buttons, 3) {
+                Some(result) => {
+                    println!("\nGot results:");
+                    let mut sorted: Vec<_> = result.iter().collect();
+                    sorted.sort_by_key(|(k, _)| *k);
+                    let mut counter = 0;
+                    for (v, seq) in sorted {
+                        counter += v;
+                        if seq.is_empty() {
+                            println!("\t{}: (no buttons pushed)", v)
+                        } else {
+                            println!("\t{}: {:?}", v, seq);
+                        }
+                    }
+                    println!("\nTOTAL: {}", counter);
+                }
+                None => {
+                    println!("\nHave not gotten any results");
+                    exit(2);
+                }
+            }
         }
         Err(e) => {
             eprintln!("{}", e);
@@ -233,7 +274,7 @@ fn main() {
 mod tests {
     use std::str::FromStr;
 
-    use crate::permutate_times;
+    use crate::{calculate_result, permutate_times};
     use crate::{Button, BKSP, OCT};
 
     #[test]
@@ -326,5 +367,18 @@ mod tests {
         assert_eq!(Button::R(1, 2).apply(16), 26);
         assert_eq!(Button::B.apply(26), 2);
         assert_eq!(Button::O.apply(8), 10);
+    }
+    #[test]
+    fn test_calculate_result() {
+        let sequence = vec![
+            Button::V(4),
+            Button::M(2),
+            Button::V(1),
+            Button::D(9),
+            Button::O,
+            Button::B,
+        ];
+        let result = calculate_result(&sequence);
+        assert_eq!(result, 1);
     }
 }
