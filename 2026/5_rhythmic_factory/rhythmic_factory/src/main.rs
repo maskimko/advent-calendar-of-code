@@ -1,7 +1,7 @@
 use clap::Parser;
 use core::fmt;
 use regex::{regex, Regex};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fs::read_to_string;
 use std::process::exit;
@@ -16,6 +16,8 @@ use std::sync::LazyLock;
 struct Args {
     #[arg(help = "Input file to read in the task")]
     input: String,
+    #[arg(long, help = "Solve for part 2")]
+    part2: bool,
 }
 const OCT: &str = "oct";
 const BKSP: &str = "bksp";
@@ -217,6 +219,66 @@ fn permutate_times(buttons: &Vec<Button>, times: u8) -> Option<Vec<Vec<Button>>>
     }
     Some(result)
 }
+fn permutate_digits_bfs(buttons: &[Button], digits_limit: u8) -> HashMap<u32, Vec<Button>> {
+    let mut mapping: HashMap<u32, Vec<Button>> = HashMap::new();
+    let mut queue: VecDeque<(u32, Button)> = VecDeque::new();
+    buttons.iter().for_each(|b| queue.push_back((0, b.clone())));
+    while !queue.is_empty() {
+        if let Some((value, button)) = queue.pop_front() {
+            let prev_sequence = mapping.get(&value);
+            let new_value = button.apply(value);
+            if new_value.to_string().len() as u8 > digits_limit {
+                continue;
+            }
+            match mapping.get(&new_value) {
+                None => {
+                    let mut new_seq = prev_sequence.map_or(vec![], |p| p.clone());
+                    new_seq.push(button);
+                    mapping.insert(new_value, new_seq);
+                    buttons
+                        .iter()
+                        .for_each(|b| queue.push_back((new_value, b.clone())));
+                }
+                Some(old_seq) => {
+                    let mut new_seq = prev_sequence.map_or(vec![], |p| p.clone());
+                    if old_seq.len() - 1 > new_seq.len() {
+                        new_seq.push(button);
+                        mapping.insert(new_value, new_seq);
+                        buttons
+                            .iter()
+                            .for_each(|b| queue.push_back((new_value, b.clone())));
+                    }
+                }
+            }
+        }
+    }
+    mapping
+}
+fn print_combinations(combinations: &Option<HashMap<u32, Vec<Button>>>) {
+    match combinations {
+        Some(result) => {
+            println!("\nGot results:");
+            let mut sorted: Vec<_> = result.iter().collect();
+            sorted.sort_by_key(|(k, _)| *k);
+            for (v, seq) in sorted {
+                if seq.is_empty() {
+                    println!("\t{}: (no buttons pushed)", v)
+                } else {
+                    println!("\t{}: {:?}", v, seq);
+                }
+            }
+        }
+        None => {
+            println!("\nHave not gotten any results");
+        }
+    }
+}
+fn get_total(combinations: Option<HashMap<u32, Vec<Button>>>) -> u32 {
+    combinations
+        .map(|c| c.iter().fold(0, |acc, (k, _)| acc + k))
+        .or(Some(0))
+        .unwrap()
+}
 fn map_sequences(sequences: &Vec<Vec<Button>>) -> HashMap<u32, Vec<Button>> {
     let mut mapping: HashMap<u32, Vec<Button>> = HashMap::new();
     mapping.insert(0, vec![]);
@@ -234,32 +296,25 @@ fn solve_part1(button_set: Vec<Button>, num_presses: u8) -> Option<HashMap<u32, 
         .as_ref()
         .map(map_sequences)
 }
+fn solve_part2(buttons_set: Vec<Button>) -> Option<HashMap<u32, Vec<Button>>> {
+    Some(permutate_digits_bfs(&buttons_set, 4))
+}
 fn main() {
     let args = Args::parse();
     match read_input(&args.input) {
         Ok(buttons) => {
             println!("Got input");
             buttons.iter().for_each(|b| print!("{} ", b));
-            match solve_part1(buttons, 3) {
-                Some(result) => {
-                    println!("\nGot results:");
-                    let mut sorted: Vec<_> = result.iter().collect();
-                    sorted.sort_by_key(|(k, _)| *k);
-                    let mut counter = 0;
-                    for (v, seq) in sorted {
-                        counter += v;
-                        if seq.is_empty() {
-                            println!("\t{}: (no buttons pushed)", v)
-                        } else {
-                            println!("\t{}: {:?}", v, seq);
-                        }
-                    }
-                    println!("\nTOTAL: {}", counter);
-                }
-                None => {
-                    println!("\nHave not gotten any results");
-                    exit(2);
-                }
+            if args.part2 {
+                let solution = solve_part2(buttons);
+                print_combinations(&solution);
+                let total = get_total(solution);
+                println!("Total: {}", total);
+            } else {
+                let solution = solve_part1(buttons, 3);
+                print_combinations(&solution);
+                let total = get_total(solution);
+                println!("Total: {}", total);
             }
         }
         Err(e) => {
@@ -271,11 +326,12 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::read_to_string;
     use std::str::FromStr;
 
-    use crate::{calculate_result, permutate_times, read_input, solve_part1};
-    use crate::{Button, BKSP, OCT};
+    use crate::{
+        calculate_result, get_total, permutate_times, read_input, solve_part1, solve_part2, Button,
+        BKSP, OCT,
+    };
 
     #[test]
     fn test_button_display() {
@@ -389,5 +445,20 @@ mod tests {
             .iter()
             .fold(0, |acc, (k, _)| acc + k);
         assert_eq!(result, 4268);
+    }
+    #[test]
+    fn test_get_total() {
+        let buttons = read_input("../test_input.txt").expect("input exists and can be parsed");
+        let result = solve_part1(buttons, 3);
+        assert!(result.is_some());
+        let total = get_total(result);
+        assert_eq!(total, 4268);
+        assert_eq!(get_total(None), 0);
+    }
+    #[test]
+    fn test_input_part_2() {
+        let buttons = read_input("../test_input.txt").expect("input exists and can be parsed");
+        let result = get_total(solve_part2(buttons));
+        assert_eq!(result, 35332647);
     }
 }
