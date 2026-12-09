@@ -508,27 +508,26 @@ fn find_coordinate(c: ControlCoordinate, grid: &[Vec<u32>]) -> (usize, usize) {
     panic!("must contain the search id");
 }
 fn validate_layout(grid: &[Vec<u32>], control_coordinates: &[ControlCoordinate]) -> bool {
-    //if !control_coordinates
-    //    .iter()
-    //    .all(|((y, x), _)| *y < grid.len() && *x < grid.len())
-    //{
-    //    warn!("found coordinated that exceed the size of the grid");
-    //    return false;
-    //}
     let real_coordinates = control_coordinates
         .iter()
         .map(|c| (find_coordinate(*c, grid), c.1))
         .collect::<Vec<ControlCoordinate>>();
-    let rel_dist_1_2 = get_relative_distance(real_coordinates[0], real_coordinates[1]);
-    let cont_dist_1_2 = get_relative_distance(control_coordinates[0], control_coordinates[1]);
 
-    if rel_dist_1_2.0 == cont_dist_1_2.0 && rel_dist_1_2.1 == cont_dist_1_2.1 {
-        return true;
-    }
-    false
-    //control_coordinates
-    //    .iter()
-    //    .all(|((y, x), v)| grid[*y][*x] == *v)
+    let rel_distances: Vec<(i32, i32)> = real_coordinates
+        .iter()
+        .zip(real_coordinates.iter().cycle().skip(1))
+        .map(|(a, b)| get_relative_distance(a.clone(), b.clone()))
+        .collect();
+    let control_distances: Vec<(i32, i32)> = control_coordinates
+        .iter()
+        .zip(control_coordinates.iter().cycle().skip(1))
+        .map(|(a, b)| get_relative_distance(a.clone(), b.clone()))
+        .collect();
+
+    rel_distances
+        .iter()
+        .zip(control_distances)
+        .all(|(r, c)| r.0 == c.0 && r.1 == c.1)
 }
 fn build_grid(
     normalized: &HashMap<u32, Vec<u32>>,
@@ -539,6 +538,7 @@ fn build_grid(
             info!("Orientation: {:?}", orient);
             let grid = process_grid_layer(normalized, 0, &orient, &spin);
             if validate_layout(&grid, &control_coordinates) {
+                println!("Corrent orientation is {:?} ({:?}) ", orient, spin);
                 return Some(grid);
             }
         }
@@ -573,6 +573,7 @@ fn print_grid(grid: &[Vec<u32>]) {
 }
 
 fn main() {
+    env_logger::init();
     let args = Args::parse();
     match parse_input(&args.input_file) {
         Ok(input) => {
