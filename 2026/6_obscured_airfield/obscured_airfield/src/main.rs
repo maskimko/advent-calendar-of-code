@@ -86,6 +86,24 @@ fn parse_coordinates_input(file: &str) -> Result<Vec<ControlCoordinate>, Box<dyn
 
     Ok(control_coordinates)
 }
+fn shift_coordinates_by_relative(
+    control_coordinates: &[ControlCoordinate],
+    relative_coordinate: ControlCoordinate,
+) -> Vec<ControlCoordinate> {
+    let ((ry, rx), rid) = relative_coordinate;
+    let cc: ControlCoordinate = control_coordinates
+        .iter()
+        .find(|(_, id)| *id == rid)
+        .cloned()
+        .expect("cannot find control id in provided list");
+    let ((cy, cx), _) = cc;
+    let shift_y = cy - ry;
+    let shift_x = cx - rx;
+    control_coordinates
+        .iter()
+        .map(|((y, x), id)| ((y - shift_y, x - shift_x), *id))
+        .collect::<Vec<_>>()
+}
 
 fn normalize(input: HashMap<u32, Vec<u32>>) -> HashMap<u32, Vec<u32>> {
     // adds bidirectional links to the hash map graph representation
@@ -402,13 +420,6 @@ fn fill_in_surround(
         .cloned()
         .collect();
     neighbors.sort();
-    //match spin {
-    //    Spin::Clockwise => neighbors.sort(),
-    //    Spin::Counterclockwise => {
-    //        neighbors.sort();
-    //        neighbors.reverse();
-    //    }
-    //}
     let mut pv = neighbors[0];
     //Probably optimize with removals
 
@@ -426,13 +437,6 @@ fn fill_in_surround(
                 .cloned()
                 .collect();
             neighbors.sort();
-            //match spin {
-            //    Spin::Clockwise => neighbors.sort(),
-            //    Spin::Counterclockwise => {
-            //        neighbors.sort();
-            //        neighbors.reverse();
-            //    }
-            //}
             let nv = neighbors[0];
             grid[ny][nx] = nv;
             seen.insert(nv);
@@ -448,6 +452,7 @@ fn fill_in_surround(
                 .iter()
                 .filter(|p| inner_connections.contains(p))
                 .filter(|g| !seen.contains(g))
+                .filter(|s| surrounds.contains(s)) // enforce outer layer
                 .cloned()
                 .next()
                 .expect("should have 1 element in intersection");
@@ -486,6 +491,13 @@ fn process_grid_layer(
     grid
 }
 fn validate_layout(grid: &[Vec<u32>], control_coordinates: &[ControlCoordinate]) -> bool {
+    if !control_coordinates
+        .iter()
+        .all(|((y, x), _)| *y < grid.len() && *x < grid.len())
+    {
+        warn!("found coordinated that exceed the size of the grid");
+        return false;
+    }
     control_coordinates
         .iter()
         .all(|((y, x), v)| grid[*y][*x] == *v)
@@ -605,7 +617,7 @@ fn main() {
 mod tests {
     use crate::{
         build_grid, get_first_surround_coordinate, normalize, parse_coordinates_input, parse_input,
-        peal, process_grid_layer, ControlCoordinate, Orientation, Spin,
+        peal, process_grid_layer, shift_coordinates_by_relative, Orientation, Spin,
     };
 
     #[test]
@@ -711,24 +723,6 @@ mod tests {
         assert_eq!(coords[3], ((12, 22), 7));
     }
 
-    fn shift_coordinates_by_relative(
-        control_coordinates: &[ControlCoordinate],
-        relative_coordinate: ControlCoordinate,
-    ) -> Vec<ControlCoordinate> {
-        let ((ry, rx), rid) = relative_coordinate;
-        let cc: ControlCoordinate = control_coordinates
-            .iter()
-            .find(|(_, id)| *id == rid)
-            .cloned()
-            .expect("cannot find control id in provided list");
-        let ((cy, cx), _) = cc;
-        let shift_y = cy - ry;
-        let shift_x = cx - rx;
-        control_coordinates
-            .iter()
-            .map(|((y, x), id)| ((y - shift_y, x - shift_x), *id))
-            .collect::<Vec<_>>()
-    }
     #[test]
     fn test_parse_input_control_coordinates_e2e() {
         let coords = parse_coordinates_input("../test_input_control_coordinates.txt");
@@ -746,6 +740,27 @@ mod tests {
         let grid =
             build_grid(&normalized, relative_control_coords.clone()).expect("grid should be built");
         for ((ry, rx), rid) in relative_control_coords {
+            assert_eq!(grid[ry][rx], rid)
+        }
+    }
+
+    #[test]
+    fn test_with_input_control_coordinates_e2e() {
+        let coords = parse_coordinates_input("../input_control_coordinates.txt");
+        assert!(coords.is_ok());
+        let coords = coords.unwrap();
+        assert_eq!(coords.len(), 3);
+        let input = parse_input("../input.txt");
+        assert!(input.is_ok());
+        let input = input.unwrap();
+        let normalized = normalize(input);
+        assert_eq!(normalized.len(), 1681);
+        let actual_grid_size = normalized.len().isqrt();
+        assert_eq!(actual_grid_size, 41);
+        //let relative_control_coords = shift_coordinates_by_relative(&coords, ((1, 0), 1));
+        //let grid = build_grid(&normalized, relative_control_coords.clone()).expect("grid should be built");
+        let grid = build_grid(&normalized, coords.clone()).expect("grid should be built");
+        for ((ry, rx), rid) in coords {
             assert_eq!(grid[ry][rx], rid)
         }
     }
