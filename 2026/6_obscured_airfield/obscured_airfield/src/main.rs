@@ -1,8 +1,10 @@
-use log::{debug, error};
+use log::{debug, error, info, warn};
+use std::array::IntoIter;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::process::exit;
 
 use clap::Parser;
 
@@ -16,9 +18,20 @@ struct Args {
     #[arg(help = "")]
     file: String,
 
+    #[arg(short, long, help = "output graphs as map")]
+    vebose: bool,
     #[arg(long, help = "solve for part 2")]
     part2: bool,
+
+    #[arg(long, short, help = "direction of the grid", default_value = "north")]
+    orientation: Orientation,
+    #[arg(long = "counterclockwise", help = "build counterclockwise")]
+    spin: bool,
+
+    #[arg(short, long, help = "set position manually")]
+    manual: bool,
 }
+const PLACEHOLDER_VALUE: u32 = 0;
 type Link = (u32, Vec<u32>);
 fn parse_link(link: &str) -> Option<Link> {
     let mut link_chunk_iter = link.split("-");
@@ -102,6 +115,33 @@ fn get_central_value(normalized: &HashMap<u32, Vec<u32>>) -> Option<u32> {
     pealed.keys().next().cloned()
 }
 #[derive(Debug, Eq, PartialEq, Clone)]
+enum Spin {
+    Clockwise,
+    Counterclockwise,
+}
+impl Spin {
+    fn all() -> IntoIter<Spin, 2> {
+        [Spin::Clockwise, Spin::Counterclockwise].into_iter()
+    }
+}
+impl From<String> for Spin {
+    fn from(value: String) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "clockwise" => Spin::Clockwise,
+            "counterclockwise" => Spin::Counterclockwise,
+            "-" => Spin::Clockwise,
+            "+" => Spin::Counterclockwise,
+            s => {
+                warn!(
+                    "cannot get Spin from string '{}' Using default Clockwise",
+                    s
+                );
+                Spin::Clockwise
+            }
+        }
+    }
+}
+#[derive(Debug, Eq, PartialEq, Clone)]
 enum Orientation {
     // Clockwise, starts with north
     // which means that first next element in the outer grid will be placed on top of the inner
@@ -111,10 +151,38 @@ enum Orientation {
     South,
     West,
 }
+impl Orientation {
+    fn all() -> IntoIter<Orientation, 4> {
+        [
+            Orientation::North,
+            Orientation::East,
+            Orientation::South,
+            Orientation::West,
+        ]
+        .into_iter()
+    }
+}
+impl From<String> for Orientation {
+    fn from(value: String) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "north" => Orientation::North,
+            "east" => Orientation::East,
+            "south" => Orientation::South,
+            "west" => Orientation::West,
+            s => {
+                warn!(
+                    "cannot get orientation from string '{}' Using default North",
+                    s
+                );
+                Orientation::North
+            }
+        }
+    }
+}
 fn make_grid(size: usize) -> Vec<Vec<u32>> {
     let mut grid: Vec<Vec<u32>> = Vec::with_capacity(size);
-    for i in 0..size {
-        grid[i] = Vec::with_capacity(size);
+    for _ in 0..size {
+        grid.push(vec![PLACEHOLDER_VALUE; size]);
     }
     grid
 }
@@ -127,7 +195,7 @@ fn wrap_grid(inner: Vec<Vec<u32>>) -> Vec<Vec<u32>> {
     }
     grid
 }
-fn get_first_to_surround_from_outer(outer: &Vec<Vec<u32>>, orient: Orientation) -> u32 {
+fn get_first_to_surround_from_outer(outer: &[Vec<u32>], orient: &Orientation) -> u32 {
     match orient {
         Orientation::North => {
             let y = 1;
@@ -151,36 +219,12 @@ fn get_first_to_surround_from_outer(outer: &Vec<Vec<u32>>, orient: Orientation) 
         }
     }
 }
-fn get_first_to_surround(inner: Vec<Vec<u32>>, orient: Orientation) -> u32 {
+fn get_first_surround_coordinate(size: usize, orient: &Orientation) -> (usize, usize) {
     match orient {
-        Orientation::North => {
-            let y = 0;
-            let x = (inner.len() - 1) / 2;
-            inner[y][x]
-        }
-        Orientation::East => {
-            let x = inner.len() - 1;
-            let y = (inner.len() - 1) / 2;
-            inner[y][x]
-        }
-        Orientation::South => {
-            let y = inner.len() - 1;
-            let x = (inner.len() - 1) / 2;
-            inner[y][x]
-        }
-        Orientation::West => {
-            let x = 0;
-            let y = (inner.len() - 1) / 2;
-            inner[y][x]
-        }
-    }
-}
-fn get_first_surround_coordinate(size: usize, orient: Orientation) -> (usize, usize) {
-    match orient {
-        Orientation::North => (0, size - 1 / 2),
-        Orientation::East => (size - 1 / 2, size - 1),
-        Orientation::South => (size - 1, size - 1 / 2),
-        Orientation::West => (size - 1 / 2, 0),
+        Orientation::North => (0, (size - 1) / 2),
+        Orientation::East => ((size - 1) / 2, (size - 1)),
+        Orientation::South => ((size - 1), (size - 1) / 2),
+        Orientation::West => ((size - 1) / 2, 0),
     }
 }
 fn get_next_surround_coordinate(size: usize, x: usize, y: usize) -> (usize, usize) {
@@ -221,18 +265,25 @@ fn get_next_surround_coordinate(size: usize, x: usize, y: usize) -> (usize, usiz
     }
 }
 
-fn get_surround_coordinates(size: usize, orient: Orientation) -> Vec<(usize, usize)> {
+fn get_surround_coordinates(size: usize, orient: &Orientation, spin: &Spin) -> Vec<(usize, usize)> {
     let mut surrounds = vec![get_first_surround_coordinate(size, orient)];
     let (init_y, init_x) = surrounds[0];
-    let (x, y) = (init_y, init_x);
+    let mut x = init_x;
+    let mut y = init_y;
     loop {
-        let (y, x) = get_next_surround_coordinate(size, x, y);
-        surrounds.push((y, x));
+        (y, x) = get_next_surround_coordinate(size, x, y);
         if y == init_y && x == init_x {
             break;
         }
+        surrounds.push((y, x));
     }
-    surrounds
+    match spin {
+        Spin::Clockwise => surrounds,
+        Spin::Counterclockwise => {
+            surrounds.reverse();
+            surrounds
+        }
+    }
 }
 
 fn is_corner(x: usize, y: usize, size: usize) -> bool {
@@ -275,36 +326,55 @@ fn fill_in_surround(
     grid: &mut Vec<Vec<u32>>,
     surrounds: Vec<u32>,
     graph: &HashMap<u32, Vec<u32>>,
-    orient: Orientation,
+    orient: &Orientation,
+    spin: &Spin,
 ) {
-    let surround_coordinates = get_surround_coordinates(grid.len(), orient.clone());
-    let first_from_inner = get_first_to_surround_from_outer(grid, orient.clone());
-    let mut pv = surrounds
+    let surround_coordinates = get_surround_coordinates(grid.len(), orient, spin);
+    let first_from_inner = get_first_to_surround_from_outer(grid, orient);
+    let mut neighbors: Vec<u32> = surrounds
         .iter()
         .filter_map(|s| graph.get(s).map(|v| (s, v)))
         .filter(|(_, v)| v.contains(&first_from_inner))
         .map(|(s, _)| s)
         .cloned()
-        .next()
-        .unwrap();
+        .collect();
+    match spin {
+        Spin::Clockwise => neighbors.sort(),
+        Spin::Counterclockwise => {
+            neighbors.sort();
+            neighbors.reverse();
+        }
+    }
+    let mut pv = neighbors[0];
     //Probably optimize with removals
 
+    let mut seen: HashSet<u32> = HashSet::new();
     let (py, px) = surround_coordinates[0];
     grid[py][px] = pv;
-    for i in 1..surround_coordinates.len() {
-        let (ny, nx) = surround_coordinates[i];
-        let (iy, ix) = get_inner_neighbor(nx, ny, grid.len()).expect("should be inner coordinate");
+    seen.insert(pv);
+    for (ny, nx) in surround_coordinates.into_iter().skip(1) {
         let previous_connections = graph.get(&pv).expect("previous should have connections");
         if is_corner(ny, nx, grid.len()) {
-            let nv = surrounds
+            let mut neighbors: Vec<u32> = surrounds
                 .iter()
                 .filter(|s| graph.get(s).filter(|v| v.contains(&pv)).is_some())
+                .filter(|g| !seen.contains(g))
                 .cloned()
-                .next()
-                .expect("corner should have adjacent connection to the previous element");
+                .collect();
+            match spin {
+                Spin::Clockwise => neighbors.sort(),
+                Spin::Counterclockwise => {
+                    neighbors.sort();
+                    neighbors.reverse();
+                }
+            }
+            let nv = neighbors[0];
             grid[ny][nx] = nv;
+            seen.insert(nv);
             pv = nv;
         } else {
+            let (iy, ix) =
+                get_inner_neighbor(nx, ny, grid.len()).expect("should be inner coordinate");
             let inner_value = grid[iy][ix];
             let inner_connections = graph
                 .get(&inner_value)
@@ -312,10 +382,12 @@ fn fill_in_surround(
             let nv = previous_connections
                 .iter()
                 .filter(|p| inner_connections.contains(p))
+                .filter(|g| !seen.contains(g))
                 .cloned()
                 .next()
                 .expect("should have 1 element in intersection");
             grid[ny][nx] = nv;
+            seen.insert(nv);
             pv = nv;
         }
     }
@@ -324,7 +396,8 @@ fn fill_in_surround(
 fn process_grid_layer(
     graph: &HashMap<u32, Vec<u32>>,
     depth: u32,
-    orient: Orientation,
+    orient: &Orientation,
+    spin: &Spin,
 ) -> Vec<Vec<u32>> {
     if graph.len() == 1 {
         let central = graph
@@ -336,19 +409,30 @@ fn process_grid_layer(
     }
     debug!("pealing depth: {}", depth);
     let pealed = peal(graph);
-    let inner_grid = process_grid_layer(&pealed, depth + 1, orient.clone());
+    let inner_grid = process_grid_layer(&pealed, depth + 1, orient, spin);
     let mut grid = wrap_grid(inner_grid);
     let surrounds = graph
         .keys()
         .filter(|k| !pealed.contains_key(k))
         .cloned()
         .collect::<Vec<u32>>();
-    fill_in_surround(&mut grid, surrounds, graph, orient);
+    fill_in_surround(&mut grid, surrounds, graph, orient, spin);
 
     grid
 }
-fn build_grid(normalized: &HashMap<u32, Vec<u32>>) -> Vec<Vec<u32>> {
-    process_grid_layer(normalized, 0, Orientation::North)
+fn build_grid(normalized: &HashMap<u32, Vec<u32>>) -> Option<Vec<Vec<u32>>> {
+    let control_coordinate = (0, 0);
+    let control_value = 4;
+    for orient in Orientation::all() {
+        for spin in Spin::all() {
+            info!("Orientation: {:?}", orient);
+            let grid = process_grid_layer(normalized, 0, &orient, &spin);
+            if grid[control_coordinate.0][control_coordinate.1] == control_value {
+                return Some(grid);
+            }
+        }
+    }
+    None
 }
 
 fn get_print_value_length(grid: &[Vec<u32>]) -> usize {
@@ -381,11 +465,13 @@ fn main() {
     let args = Args::parse();
     match parse_input(&args.file) {
         Ok(input) => {
-            println!("Normalized graph");
             let normalized = normalize(input);
-            normalized
-                .iter()
-                .for_each(|(k, v)| println!("{}: {:?}", k, v));
+            if args.vebose {
+                println!("Normalized graph");
+                normalized
+                    .iter()
+                    .for_each(|(k, v)| println!("{}: {:?}", k, v));
+            }
             if !args.part2 {
                 let result = get_central_value(&normalized);
                 match result {
@@ -393,8 +479,20 @@ fn main() {
                     None => println!("Have not found any solutions"),
                 }
             } else {
-                let grid = build_grid(&normalized);
-                print_grid(&grid);
+                if !args.manual {
+                    build_grid(&normalized).map(|g| print_grid(&g)).or_else(|| {
+                        error!("failed to build grid");
+                        exit(2);
+                    });
+                } else {
+                    let spin = if args.spin {
+                        Spin::Counterclockwise
+                    } else {
+                        Spin::Clockwise
+                    };
+                    let grid = process_grid_layer(&normalized, 0, &args.orientation, &spin);
+                    print_grid(&grid);
+                }
             }
         }
         Err(e) => {
@@ -405,10 +503,13 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use crate::{normalize, parse_input, peal};
+    use crate::{
+        build_grid, get_first_surround_coordinate, normalize, parse_input, peal,
+        process_grid_layer, Orientation, Spin,
+    };
 
     #[test]
-    fn test_input_e2e() {
+    fn test_input_e2e_part1() {
         let input = parse_input("../test_input.txt");
         assert!(input.is_ok());
         let input = input.unwrap();
@@ -420,5 +521,61 @@ mod tests {
         let central = central.unwrap();
         assert_eq!(*central, 6);
         assert!(pealed.get(central).unwrap().is_empty());
+    }
+    #[test]
+    fn test_input_e2e_part2() {
+        let input = parse_input("../test_input.txt");
+        assert!(input.is_ok());
+        let input = input.unwrap();
+        let normalized = normalize(input);
+        let grid = build_grid(&normalized);
+        assert!(grid.is_some());
+        let grid = grid.unwrap();
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        (1..=9)
+            .into_iter()
+            .for_each(|v| assert!(grid.iter().any(|r| r.contains(&v))));
+    }
+    #[test]
+    fn test_process_grid_layer() {
+        let input = parse_input("../test_input.txt");
+        assert!(input.is_ok());
+        let input = input.unwrap();
+        let normalized = normalize(input);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::North, &Spin::Clockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![4, 1, 3], vec![9, 6, 8], vec![2, 5, 7]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::East, &Spin::Clockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![2, 9, 4], vec![5, 6, 1], vec![7, 8, 3]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::North, &Spin::Counterclockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![4, 9, 2], vec![1, 6, 5], vec![3, 8, 7]]);
+    }
+    #[test]
+    fn test_input_e2e_part2_layout() {
+        let input = parse_input("../test_input.txt");
+        assert!(input.is_ok());
+        let input = input.unwrap();
+        let normalized = normalize(input);
+        let grid = build_grid(&normalized);
+        assert!(grid.is_some());
+        let grid = grid.unwrap();
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![4, 9, 2], vec![1, 6, 5], vec![3, 8, 7]]);
+    }
+    #[test]
+    fn test_get_first_surround_coordinate() {
+        let coord = get_first_surround_coordinate(3, &Orientation::North);
+        assert_eq!((0, 1), coord);
+        let coord = get_first_surround_coordinate(5, &Orientation::South);
+        assert_eq!((4, 2), coord);
+        let coord = get_first_surround_coordinate(3, &Orientation::West);
+        assert_eq!((1, 0), coord);
     }
 }
