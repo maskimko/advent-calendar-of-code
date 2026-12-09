@@ -612,12 +612,24 @@ fn main() {
                                 exit(3);
                             }
                         };
-                    build_grid(&normalized, control_coordinates)
-                        .map(|g| print_grid(&g))
-                        .or_else(|| {
-                            error!("failed to build grid");
-                            exit(2);
-                        });
+                    let grid = build_grid(&normalized, control_coordinates);
+                    if grid.is_none() {
+                        error!("failed to build grid");
+                        exit(2);
+                    }
+                    let grid = grid.unwrap();
+                    if args.vebose {
+                        print_grid(&grid);
+                    }
+                    let coord_3 = find_coordinate(((56, 35), 3), &grid);
+                    let shift = get_relative_distance(((56, 35), 3), (coord_3, 3));
+                    let coord_2026 = find_coordinate(((0, 0), 2026), &grid);
+                    println!(
+                        "2026 has coordinates: {:?} answer should be [{},{}]",
+                        coord_2026,
+                        coord_2026.0 + (shift.0 as usize),
+                        coord_2026.1 + (shift.1 as usize)
+                    );
                 } else {
                     let spin = if args.spin {
                         Spin::Counterclockwise
