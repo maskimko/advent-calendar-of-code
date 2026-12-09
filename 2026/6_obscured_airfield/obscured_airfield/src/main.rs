@@ -543,6 +543,8 @@ fn main() {
                     .iter()
                     .for_each(|(k, v)| println!("{}: {:?}", k, v));
             }
+            println!("Normalized graph has length of: {}", normalized.len());
+            println!("Expected grid size is: {}", usize::isqrt(normalized.len()));
             if !args.part2 {
                 let result = get_central_value(&normalized);
                 match result {
@@ -603,7 +605,7 @@ fn main() {
 mod tests {
     use crate::{
         build_grid, get_first_surround_coordinate, normalize, parse_coordinates_input, parse_input,
-        peal, process_grid_layer, Orientation, Spin,
+        peal, process_grid_layer, ControlCoordinate, Orientation, Spin,
     };
 
     #[test]
@@ -707,5 +709,44 @@ mod tests {
         assert_eq!(coords[0], ((11, 20), 1));
         assert_eq!(coords[2], ((12, 20), 3));
         assert_eq!(coords[3], ((12, 22), 7));
+    }
+
+    fn shift_coordinates_by_relative(
+        control_coordinates: &[ControlCoordinate],
+        relative_coordinate: ControlCoordinate,
+    ) -> Vec<ControlCoordinate> {
+        let ((ry, rx), rid) = relative_coordinate;
+        let cc: ControlCoordinate = control_coordinates
+            .iter()
+            .find(|(_, id)| *id == rid)
+            .cloned()
+            .expect("cannot find control id in provided list");
+        let ((cy, cx), _) = cc;
+        let shift_y = cy - ry;
+        let shift_x = cx - rx;
+        control_coordinates
+            .iter()
+            .map(|((y, x), id)| ((y - shift_y, x - shift_x), *id))
+            .collect::<Vec<_>>()
+    }
+    #[test]
+    fn test_parse_input_control_coordinates_e2e() {
+        let coords = parse_coordinates_input("../test_input_control_coordinates.txt");
+        assert!(coords.is_ok());
+        let coords = coords.unwrap();
+        assert_eq!(coords.len(), 4);
+        let input = parse_input("../test_input.txt");
+        assert!(input.is_ok());
+        let input = input.unwrap();
+        let normalized = normalize(input);
+        assert_eq!(normalized.len(), 9);
+        let actual_grid_size = normalized.len().isqrt();
+        assert_eq!(actual_grid_size, 3);
+        let relative_control_coords = shift_coordinates_by_relative(&coords, ((1, 0), 1));
+        let grid =
+            build_grid(&normalized, relative_control_coords.clone()).expect("grid should be built");
+        for ((ry, rx), rid) in relative_control_coords {
+            assert_eq!(grid[ry][rx], rid)
+        }
     }
 }
