@@ -227,41 +227,82 @@ fn get_first_surround_coordinate(size: usize, orient: &Orientation) -> (usize, u
         Orientation::West => ((size - 1) / 2, 0),
     }
 }
-fn get_next_surround_coordinate(size: usize, x: usize, y: usize) -> (usize, usize) {
-    //Clockwise (y, x)
-    if y == 0 {
-        if x == size - 1 {
-            //turn down
-            (y + 1, x)
-        } else {
-            (y, x + 1)
+fn get_next_surround_coordinate(size: usize, x: usize, y: usize, spin: &Spin) -> (usize, usize) {
+    match spin {
+        Spin::Clockwise => {
+            //Clockwise (y, x)
+            if y == 0 {
+                if x == size - 1 {
+                    //turn down
+                    (y + 1, x)
+                } else {
+                    (y, x + 1)
+                }
+            } else if x == size - 1 {
+                if y == size - 1 {
+                    //turn left
+                    (y, x - 1)
+                } else {
+                    (y + 1, x)
+                }
+            } else if y == size - 1 {
+                if x == 0 {
+                    //turn up
+                    (y - 1, x)
+                } else {
+                    (y, x - 1)
+                }
+            } else if x == 0 {
+                if y == 0 {
+                    //turn right
+                    (y, x + 1)
+                } else {
+                    (y - 1, x)
+                }
+            } else {
+                panic!(
+                    "provided coordinates [y{}:x{}]are not from outer border",
+                    y, x
+                );
+            }
         }
-    } else if x == size - 1 {
-        if y == size - 1 {
-            //turn left
-            (y, x - 1)
-        } else {
-            (y + 1, x)
+        Spin::Counterclockwise => {
+            //Counterclockwise (y, x)
+            if y == 0 {
+                if x == 0 {
+                    //turn down
+                    (y + 1, x)
+                } else {
+                    (y, x - 1)
+                }
+            } else if x == 0 {
+                if y == size - 1 {
+                    //turn right
+                    (y, x + 1)
+                } else {
+                    (y + 1, x)
+                }
+            } else if y == size - 1 {
+                if x == size - 1 {
+                    //turn up
+                    (y - 1, x)
+                } else {
+                    (y, x + 1)
+                }
+            } else if x == size - 1 {
+                if y == 0 {
+                    //turn left
+                    (y, x - 1)
+                } else {
+                    (y - 1, x)
+                }
+            } else {
+                panic!(
+                    "provided coordinates [y{}:x{}]are not from outer border",
+                    y, x
+                );
+            }
         }
-    } else if y == size - 1 {
-        if x == 0 {
-            //turn up
-            (y - 1, x)
-        } else {
-            (y, x - 1)
-        }
-    } else if x == 0 {
-        if y == 0 {
-            //turn left
-            (y, x + 1)
-        } else {
-            (y - 1, x)
-        }
-    } else {
-        panic!(
-            "provided coordinates [y{}:x{}]are not from outer border",
-            y, x
-        );
     }
 }
 
@@ -271,19 +312,13 @@ fn get_surround_coordinates(size: usize, orient: &Orientation, spin: &Spin) -> V
     let mut x = init_x;
     let mut y = init_y;
     loop {
-        (y, x) = get_next_surround_coordinate(size, x, y);
+        (y, x) = get_next_surround_coordinate(size, x, y, spin);
         if y == init_y && x == init_x {
             break;
         }
         surrounds.push((y, x));
     }
-    match spin {
-        Spin::Clockwise => surrounds,
-        Spin::Counterclockwise => {
-            surrounds.reverse();
-            surrounds
-        }
-    }
+    surrounds
 }
 
 fn is_corner(x: usize, y: usize, size: usize) -> bool {
@@ -338,13 +373,14 @@ fn fill_in_surround(
         .map(|(s, _)| s)
         .cloned()
         .collect();
-    match spin {
-        Spin::Clockwise => neighbors.sort(),
-        Spin::Counterclockwise => {
-            neighbors.sort();
-            neighbors.reverse();
-        }
-    }
+    neighbors.sort();
+    //match spin {
+    //    Spin::Clockwise => neighbors.sort(),
+    //    Spin::Counterclockwise => {
+    //        neighbors.sort();
+    //        neighbors.reverse();
+    //    }
+    //}
     let mut pv = neighbors[0];
     //Probably optimize with removals
 
@@ -361,13 +397,14 @@ fn fill_in_surround(
                 .filter(|g| !seen.contains(g))
                 .cloned()
                 .collect();
-            match spin {
-                Spin::Clockwise => neighbors.sort(),
-                Spin::Counterclockwise => {
-                    neighbors.sort();
-                    neighbors.reverse();
-                }
-            }
+            neighbors.sort();
+            //match spin {
+            //    Spin::Clockwise => neighbors.sort(),
+            //    Spin::Counterclockwise => {
+            //        neighbors.sort();
+            //        neighbors.reverse();
+            //    }
+            //}
             let nv = neighbors[0];
             grid[ny][nx] = nv;
             seen.insert(nv);
@@ -551,7 +588,27 @@ mod tests {
         assert_eq!(grid.len(), 3);
         assert_eq!(grid[1][1], 6);
         assert_eq!(grid, vec![vec![2, 9, 4], vec![5, 6, 1], vec![7, 8, 3]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::South, &Spin::Clockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![7, 5, 2], vec![8, 6, 9], vec![3, 1, 4]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::West, &Spin::Clockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![3, 8, 7], vec![1, 6, 5], vec![4, 9, 2]]);
         let grid = process_grid_layer(&normalized, 0, &Orientation::North, &Spin::Counterclockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![3, 1, 4], vec![8, 6, 9], vec![7, 5, 2]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::East, &Spin::Counterclockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![7, 8, 3], vec![5, 6, 1], vec![2, 9, 4]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::South, &Spin::Counterclockwise);
+        assert_eq!(grid.len(), 3);
+        assert_eq!(grid[1][1], 6);
+        assert_eq!(grid, vec![vec![2, 5, 7], vec![9, 6, 8], vec![4, 1, 3]]);
+        let grid = process_grid_layer(&normalized, 0, &Orientation::West, &Spin::Counterclockwise);
         assert_eq!(grid.len(), 3);
         assert_eq!(grid[1][1], 6);
         assert_eq!(grid, vec![vec![4, 9, 2], vec![1, 6, 5], vec![3, 8, 7]]);
