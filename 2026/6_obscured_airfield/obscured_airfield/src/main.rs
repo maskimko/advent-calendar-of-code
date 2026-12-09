@@ -16,22 +16,26 @@ use clap::Parser;
 )]
 struct Args {
     #[arg(help = "")]
-    file: String,
+    input_file: String,
 
     #[arg(short, long, help = "output graphs as map")]
     vebose: bool,
     #[arg(long, help = "solve for part 2")]
     part2: bool,
 
-    #[arg(long, short, help = "direction of the grid", default_value = "north")]
-    orientation: Orientation,
+    #[arg(long, short, help = "direction of the grid")]
+    orientation: Option<Orientation>,
     #[arg(long = "counterclockwise", help = "build counterclockwise")]
     spin: bool,
+
+    #[arg(short, long, help = "read control coordinates from file")]
+    control_coordinates_file: Option<String>,
 
     #[arg(short, long, help = "set position manually")]
     manual: bool,
 }
 const PLACEHOLDER_VALUE: u32 = 0;
+type ControlCoordinate = ((usize, usize), u32);
 type Link = (u32, Vec<u32>);
 fn parse_link(link: &str) -> Option<Link> {
     let mut link_chunk_iter = link.split("-");
@@ -57,6 +61,30 @@ fn parse_input(file: &str) -> Result<HashMap<u32, Vec<u32>>, Box<dyn Error>> {
         .into_iter()
         .map(|l| parse_link(&l).ok_or_else(|| format!("failed to parse link '{}'", l).into()))
         .collect::<Result<HashMap<_, _>, _>>()
+}
+fn parse_coordinates_input(file: &str) -> Result<Vec<ControlCoordinate>, Box<dyn Error>> {
+    let input = File::open(file)?;
+    let coordinates_data: Vec<String> = BufReader::new(input).lines().collect::<Result<_, _>>()?;
+    let control_coordinates: Vec<ControlCoordinate> = coordinates_data
+        .iter()
+        .filter_map(|s| s.split_once(":"))
+        .filter_map(|(s, coord)| s.parse::<u32>().ok().map(|id| (id, coord)))
+        .filter_map(|(id, coord)| {
+            coord
+                .trim()
+                .strip_prefix("[")
+                .and_then(|s| s.strip_suffix("]"))
+                .and_then(|s| s.trim().split_once(","))
+                .and_then(|(sy, sx)| {
+                    sy.parse()
+                        .ok()
+                        .and_then(|y| sx.parse().ok().map(|x| (y, x)))
+                })
+                .map(|(y, x)| ((y, x), id))
+        })
+        .collect::<Vec<ControlCoordinate>>();
+
+    Ok(control_coordinates)
 }
 
 fn normalize(input: HashMap<u32, Vec<u32>>) -> HashMap<u32, Vec<u32>> {
@@ -457,14 +485,20 @@ fn process_grid_layer(
 
     grid
 }
-fn build_grid(normalized: &HashMap<u32, Vec<u32>>) -> Option<Vec<Vec<u32>>> {
-    let control_coordinate = (0, 0);
-    let control_value = 4;
-    for orient in Orientation::all() {
-        for spin in Spin::all() {
+fn validate_layout(grid: &[Vec<u32>], control_coordinates: &[ControlCoordinate]) -> bool {
+    control_coordinates
+        .iter()
+        .all(|((y, x), v)| grid[*y][*x] == *v)
+}
+fn build_grid(
+    normalized: &HashMap<u32, Vec<u32>>,
+    control_coordinates: Vec<ControlCoordinate>,
+) -> Option<Vec<Vec<u32>>> {
+    for spin in Spin::all() {
+        for orient in Orientation::all() {
             info!("Orientation: {:?}", orient);
             let grid = process_grid_layer(normalized, 0, &orient, &spin);
-            if grid[control_coordinate.0][control_coordinate.1] == control_value {
+            if validate_layout(&grid, &control_coordinates) {
                 return Some(grid);
             }
         }
@@ -500,7 +534,7 @@ fn print_grid(grid: &[Vec<u32>]) {
 
 fn main() {
     let args = Args::parse();
-    match parse_input(&args.file) {
+    match parse_input(&args.input_file) {
         Ok(input) => {
             let normalized = normalize(input);
             if args.vebose {
@@ -517,17 +551,44 @@ fn main() {
                 }
             } else {
                 if !args.manual {
-                    build_grid(&normalized).map(|g| print_grid(&g)).or_else(|| {
-                        error!("failed to build grid");
-                        exit(2);
-                    });
+                    if args.control_coordinates_file.is_none() {
+                        error!("control coordinates file was not provided ");
+                        exit(3);
+                    }
+                    let control_coordinates_file = args
+                        .control_coordinates_file
+                        .expect("control coordinates file is requred in non manual mode");
+                    let control_coordinates =
+                        match parse_coordinates_input(&control_coordinates_file) {
+                            Ok(coords) => coords,
+                            Err(e) => {
+                                error!(
+                                    "failed to parse control coordinates from file {} Error: {}",
+                                    control_coordinates_file, e
+                                );
+                                exit(3);
+                            }
+                        };
+                    build_grid(&normalized, control_coordinates)
+                        .map(|g| print_grid(&g))
+                        .or_else(|| {
+                            error!("failed to build grid");
+                            exit(2);
+                        });
                 } else {
                     let spin = if args.spin {
                         Spin::Counterclockwise
                     } else {
                         Spin::Clockwise
                     };
-                    let grid = process_grid_layer(&normalized, 0, &args.orientation, &spin);
+                    if args.orientation.is_none() {
+                        error!("orientation option was not provided");
+                        exit(5);
+                    }
+                    let orientation = args
+                        .orientation
+                        .expect("orientation should be provided in manual mode");
+                    let grid = process_grid_layer(&normalized, 0, &orientation, &spin);
                     print_grid(&grid);
                 }
             }
@@ -541,8 +602,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use crate::{
-        build_grid, get_first_surround_coordinate, normalize, parse_input, peal,
-        process_grid_layer, Orientation, Spin,
+        build_grid, get_first_surround_coordinate, normalize, parse_coordinates_input, parse_input,
+        peal, process_grid_layer, Orientation, Spin,
     };
 
     #[test]
@@ -565,7 +626,8 @@ mod tests {
         assert!(input.is_ok());
         let input = input.unwrap();
         let normalized = normalize(input);
-        let grid = build_grid(&normalized);
+        let control_coordinates = vec![((0, 0), 4), ((0, 2), 2), ((2, 1), 8)];
+        let grid = build_grid(&normalized, control_coordinates);
         assert!(grid.is_some());
         let grid = grid.unwrap();
         assert_eq!(grid.len(), 3);
@@ -619,7 +681,8 @@ mod tests {
         assert!(input.is_ok());
         let input = input.unwrap();
         let normalized = normalize(input);
-        let grid = build_grid(&normalized);
+        let control_coordinates = vec![((0, 0), 4), ((0, 2), 2), ((2, 1), 8)];
+        let grid = build_grid(&normalized, control_coordinates);
         assert!(grid.is_some());
         let grid = grid.unwrap();
         assert_eq!(grid.len(), 3);
@@ -634,5 +697,15 @@ mod tests {
         assert_eq!((4, 2), coord);
         let coord = get_first_surround_coordinate(3, &Orientation::West);
         assert_eq!((1, 0), coord);
+    }
+    #[test]
+    fn test_parse_input_control_coordinates() {
+        let coords = parse_coordinates_input("../test_input_control_coordinates.txt");
+        assert!(coords.is_ok());
+        let coords = coords.unwrap();
+        assert_eq!(coords.len(), 4);
+        assert_eq!(coords[0], ((11, 20), 1));
+        assert_eq!(coords[2], ((12, 20), 3));
+        assert_eq!(coords[3], ((12, 22), 7));
     }
 }
