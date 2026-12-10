@@ -177,6 +177,7 @@ fn parse_input(file: &str) -> Result<Vec<Instruction>, Box<dyn Error>> {
     Ok(instructions)
 }
 
+//TODO: Make reverse from and extrapolation conditional
 fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>> {
     let mut mapping: HashMap<String, Vec<Instruction>> = HashMap::new();
     instructions.iter().for_each(|i| {
@@ -207,7 +208,7 @@ fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>
     });
     mapping
 }
-
+//TODO: Make a monotonic iterative search approach
 fn search_node_step(
     id: &str,
     graph: &HashMap<String, Vec<Instruction>>,
