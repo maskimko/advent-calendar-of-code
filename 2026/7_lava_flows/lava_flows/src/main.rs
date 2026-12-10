@@ -1,6 +1,6 @@
 use clap::Parser;
 use core::fmt;
-use log::{debug, error};
+use log::{debug, error, info};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::process::exit;
@@ -28,11 +28,12 @@ struct Args {
 
 type Coordinate = (i32, i32);
 
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Eq, PartialEq, Clone, Ord, PartialOrd, Hash)]
 enum Instruction {
     At(String, i32, i32),
     From(String, i32, i32, String),
     Between(String, String, String),
+    ExtrapolateFrom(String, String, String),
 }
 
 impl fmt::Display for Instruction {
@@ -44,6 +45,9 @@ impl fmt::Display for Instruction {
             }
             Instruction::Between(id, one, another) => {
                 write!(f, "{} is between {} and {}", id, one, another)
+            }
+            Instruction::ExtrapolateFrom(id, one, another) => {
+                write!(f, "{} can be extrapolated from {} and {}", id, one, another)
             }
         }
     }
@@ -61,8 +65,36 @@ impl Instruction {
             Instruction::At(id, _, _) => id.as_str(),
             Instruction::From(id, _, _, _) => id.as_str(),
             Instruction::Between(id, _, _) => id.as_str(),
+            Instruction::ExtrapolateFrom(id, _, _) => id.as_str(),
         }
     }
+}
+
+fn debug_indented(msg: &str, depth: usize) {
+    let indent = if depth < 20 {
+        format!("{:>depth$}", " ", depth = depth)
+    } else {
+        let slow_indent = 20 + ((depth - 20) / 10);
+        format!(
+            "{:^sl$}",
+            format!("[indentation: {}]", depth),
+            sl = slow_indent
+        )
+    };
+    debug!("{}{}", indent, msg);
+}
+fn info_indented(msg: &str, depth: usize) {
+    let indent = if depth < 20 {
+        format!("{:>depth$}", " ", depth = depth)
+    } else {
+        let slow_indent = 20 + ((depth - 20) / 10);
+        format!(
+            "{:^sl$}",
+            format!("[indentation: {}]", depth),
+            sl = slow_indent
+        )
+    };
+    info!("{}{}", indent, msg);
 }
 
 fn parse_input_line(line: &str) -> Result<Instruction, Box<dyn Error>> {
@@ -130,7 +162,7 @@ fn parse_input_line(line: &str) -> Result<Instruction, Box<dyn Error>> {
             .ok_or::<String>("failed to get 'another' from 'between' instruction".into())?;
         return Ok(Instruction::Between(id, one, another));
     }
-    return Err("line does not much any known pattern".into());
+    Err("line does not much any known pattern".into())
 }
 
 fn parse_input(file: &str) -> Result<Vec<Instruction>, Box<dyn Error>> {
@@ -150,6 +182,7 @@ fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>
     instructions.iter().for_each(|i| {
         let entry = mapping.entry(i.id().to_string()).or_insert(vec![]);
         entry.push(i.clone());
+        entry.sort();
         if let Instruction::From(tid, dx, dy, fid) = i {
             let fentry = mapping.entry(fid.to_string()).or_insert(vec![]);
             fentry.push(Instruction::From(
@@ -158,90 +191,125 @@ fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>
                 -dy,
                 tid.to_string(),
             ));
+            fentry.sort();
+        }
+        if let Instruction::Between(bid, one, another) = i {
+            let extra1 =
+                Instruction::ExtrapolateFrom(one.to_string(), bid.to_string(), another.to_string());
+            let extra2 =
+                Instruction::ExtrapolateFrom(another.to_string(), bid.to_string(), one.to_string());
+            [extra1, extra2].into_iter().for_each(|e| {
+                let fentry = mapping.entry(e.id().to_string()).or_insert(vec![]);
+                fentry.push(e);
+                fentry.sort();
+            });
         }
     });
     mapping
-}
-
-fn reverse_from_instructions(graph: HashMap<String, Instruction>) -> HashMap<String, Instruction> {
-    graph
-        .iter()
-        .flat_map(|(id, instruction)| match instruction {
-            Instruction::From(to, dx, dy, from) => {
-                if graph.contains_key(from) {
-                    vec![(id.clone(), instruction.clone())]
-                } else {
-                    vec![
-                        (id.clone(), instruction.clone()),
-                        (
-                            from.clone(),
-                            Instruction::From(from.clone(), -dx, -dy, to.clone()),
-                        ),
-                    ]
-                }
-            }
-            _ => vec![(id.clone(), instruction.clone())],
-        })
-        .collect()
 }
 
 fn search_node_step(
     id: &str,
     graph: &HashMap<String, Vec<Instruction>>,
     depth: u32,
-    seen: &mut HashSet<String>,
+    path: &mut Vec<String>,
     resolved: &mut HashMap<String, Coordinate>,
+    seen: &mut HashMap<String, HashSet<Instruction>>,
 ) -> Option<Coordinate> {
-    debug!("inspecting node '{}' (depth: {:04})", id, depth);
-    graph
-        .get(id)
-        .and_then(|instructions| {
-            instructions
-                .iter()
-                .map(|instruction| match instruction {
-                    Instruction::At(known, x, y) => {
-                        seen.insert(known.to_string());
-                        resolved.insert(known.to_string(), (*x, *y));
-                        Some((*x, *y))
-                    }
-                    Instruction::From(to, dx, dy, from) => {
-                        let known = resolved.get(to);
-                        if let Some(known_location) = known {
-                            Some(*known_location)
-                        } else {
-                            if seen.contains(to) {
-                                None
-                            } else {
-                                seen.insert(to.to_string());
+    debug_indented(format!("inspecting node '{}'", id).as_str(), depth as usize);
+    let instructions = graph.get(id)?;
+    for instruction in instructions {
+        if let Some(coord) = resolved.get(id) {
+            debug_indented(
+                format!("quick result for node '{}'", id).as_str(),
+                depth as usize,
+            );
+            return Some(*coord);
+        }
 
-                                let result =
-                                    search_node_step(from, graph, depth + 1, seen, resolved);
+        if seen.get(id).and_then(|h| h.get(instruction)).is_some() {
+            // if the result was cached, it should have been returned a couple of lines above
+            return None;
+        }
+        (*seen.entry(id.to_string()).or_default()).insert(instruction.clone());
+        match instruction {
+            Instruction::At(known, x, y) => {
+                resolved.insert(known.to_string(), (*x, *y));
+                info_indented(format!("got result node '{}'", id).as_str(), depth as usize);
+                return Some((*x, *y));
+            }
+            Instruction::From(to, dx, dy, from) => {
+                if let Some(known) = resolved.get(to) {
+                    debug_indented(format!("got cached node '{}'", id).as_str(), depth as usize);
+                    return Some(*known);
+                }
+                if !path.contains(to) {
+                    path.push(id.to_string());
+                    let result = search_node_step(from, graph, depth + 1, path, resolved, seen);
+                    path.pop();
 
-                                if let Some((from_x, from_y)) = result {
-                                    let coord = (from_x + dx, from_y + dy);
-                                    resolved.insert(to.to_string(), coord);
-                                    Some(coord)
-                                } else {
-                                    seen.insert(to.to_string());
-                                    None
-                                }
-                            }
-                        }
+                    if let Some((from_x, from_y)) = result {
+                        let coord = (from_x + dx, from_y + dy);
+                        resolved.insert(to.to_string(), coord);
+                        info_indented(format!("got result node '{}'", id).as_str(), depth as usize);
+                        return Some(coord);
                     }
-                    Instruction::Between(_, a, b) => {
-                        let (a_x, a_y) = search_node_step(a, graph, depth + 1, seen, resolved)?;
-                        let (b_x, b_y) = search_node_step(b, graph, depth + 1, seen, resolved)?;
-                        Some(((a_x + b_x) / 2, (a_y + b_y) / 2))
+                }
+            }
+            Instruction::Between(bid, a, b) => {
+                if let Some(coord) = resolved.get(bid) {
+                    debug_indented(format!("got cached node '{}'", id).as_str(), depth as usize);
+                    return Some(*coord);
+                }
+                if !path.contains(bid) {
+                    path.push(id.to_string());
+                    let coord_a = search_node_step(a, graph, depth + 1, path, resolved, seen);
+                    let coord_b = search_node_step(b, graph, depth + 1, path, resolved, seen);
+                    path.pop();
+                    if let Some((a_x, a_y)) = coord_a
+                        && let Some((b_x, b_y)) = coord_b
+                    {
+                        info_indented(format!("got result node '{}'", id).as_str(), depth as usize);
+                        return Some(((a_x + b_x) / 2, (a_y + b_y) / 2));
                     }
-                })
-                .next()
-        })
-        .flatten()
+                }
+            }
+            Instruction::ExtrapolateFrom(eid, c, b) => {
+                if let Some(coord) = resolved.get(eid) {
+                    debug_indented(format!("got cached node '{}'", id).as_str(), depth as usize);
+                    return Some(*coord);
+                }
+                if !path.contains(eid) {
+                    path.push(id.to_string());
+                    let coord_c = search_node_step(c, graph, depth + 1, path, resolved, seen);
+                    let coord_b = search_node_step(b, graph, depth + 1, path, resolved, seen);
+                    path.pop();
+                    if let Some((c_x, c_y)) = coord_c
+                        && let Some((b_x, b_y)) = coord_b
+                    {
+                        info_indented(format!("got result node '{}'", id).as_str(), depth as usize);
+                        let coord = ((2 * c_x - b_x), (2 * c_y - b_y));
+                        resolved.insert(eid.to_string(), coord);
+                        return Some(coord);
+                    }
+                }
+            }
+        };
+    }
+    None
 }
 fn search_node(id: &str, graph: &HashMap<String, Vec<Instruction>>) -> Option<Coordinate> {
-    let mut resolved: LazyLock<HashMap<String, Coordinate>> = LazyLock::new(|| HashMap::new());
-    let mut seen = HashSet::new();
-    search_node_step(id, graph, 1, &mut seen, &mut resolved)
+    let mut resolved: HashMap<String, Coordinate> = HashMap::new();
+    let mut path = vec![];
+    let mut seen_instructions_for_id: HashMap<String, HashSet<Instruction>> = HashMap::new();
+    search_node_step(
+        id,
+        graph,
+        1,
+        &mut path,
+        &mut resolved,
+        &mut seen_instructions_for_id,
+    )
 }
 
 fn main() {
@@ -273,17 +341,14 @@ fn main() {
     } else {
         match search_node("X", &graph) {
             Some((x, y)) => println!("Found! It is on [{},{}]", x, y),
-            None => println!("Failed to found SHOVEL"),
+            None => println!("Failed to found X"),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        build_graph, parse_input, parse_input_line, reverse_from_instructions, search_node,
-        Coordinate, Instruction,
-    };
+    use crate::{Coordinate, Instruction, build_graph, parse_input, parse_input_line, search_node};
 
     #[test]
     fn test_parse_test_input() {
