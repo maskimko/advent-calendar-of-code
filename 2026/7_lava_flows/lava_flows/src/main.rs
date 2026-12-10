@@ -1,8 +1,8 @@
 use clap::Parser;
 use core::fmt;
-use log::error;
+use log::{debug, error};
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::exit;
 use std::sync::LazyLock;
 use std::{
@@ -22,6 +22,8 @@ struct Args {
     input_file: String,
     #[arg(short, long, help = "print more information")]
     verbose: bool,
+    #[arg(long, help = "solve for part 2")]
+    part2: bool,
 }
 
 type Coordinate = (i32, i32);
@@ -143,25 +145,103 @@ fn parse_input(file: &str) -> Result<Vec<Instruction>, Box<dyn Error>> {
     Ok(instructions)
 }
 
-fn build_graph(instructions: &[Instruction]) -> HashMap<String, Instruction> {
-    instructions
+fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>> {
+    let mut mapping: HashMap<String, Vec<Instruction>> = HashMap::new();
+    instructions.iter().for_each(|i| {
+        let entry = mapping.entry(i.id().to_string()).or_insert(vec![]);
+        entry.push(i.clone());
+        if let Instruction::From(tid, dx, dy, fid) = i {
+            let fentry = mapping.entry(fid.to_string()).or_insert(vec![]);
+            fentry.push(Instruction::From(
+                fid.to_string(),
+                -dx,
+                -dy,
+                tid.to_string(),
+            ));
+        }
+    });
+    mapping
+}
+
+fn reverse_from_instructions(graph: HashMap<String, Instruction>) -> HashMap<String, Instruction> {
+    graph
         .iter()
-        .map(|i| (i.id().to_string(), i.clone()))
+        .flat_map(|(id, instruction)| match instruction {
+            Instruction::From(to, dx, dy, from) => {
+                if graph.contains_key(from) {
+                    vec![(id.clone(), instruction.clone())]
+                } else {
+                    vec![
+                        (id.clone(), instruction.clone()),
+                        (
+                            from.clone(),
+                            Instruction::From(from.clone(), -dx, -dy, to.clone()),
+                        ),
+                    ]
+                }
+            }
+            _ => vec![(id.clone(), instruction.clone())],
+        })
         .collect()
 }
 
-fn search_node(id: &str, graph: &HashMap<String, Instruction>) -> Option<Coordinate> {
-    graph.get(id).and_then(|instruction| match instruction {
-        Instruction::At(_, x, y) => Some((*x, *y)),
-        Instruction::From(_, dx, dy, from) => {
-            search_node(from, graph).map(|(from_x, from_y)| (from_x + dx, from_y + dy))
-        }
-        Instruction::Between(_, a, b) => {
-            let (a_x, a_y) = search_node(a, graph)?;
-            let (b_x, b_y) = search_node(b, graph)?;
-            Some(((a_x + b_x) / 2, (a_y + b_y) / 2))
-        }
-    })
+fn search_node_step(
+    id: &str,
+    graph: &HashMap<String, Vec<Instruction>>,
+    depth: u32,
+    seen: &mut HashSet<String>,
+    resolved: &mut HashMap<String, Coordinate>,
+) -> Option<Coordinate> {
+    debug!("inspecting node '{}' (depth: {:04})", id, depth);
+    graph
+        .get(id)
+        .and_then(|instructions| {
+            instructions
+                .iter()
+                .map(|instruction| match instruction {
+                    Instruction::At(known, x, y) => {
+                        seen.insert(known.to_string());
+                        resolved.insert(known.to_string(), (*x, *y));
+                        Some((*x, *y))
+                    }
+                    Instruction::From(to, dx, dy, from) => {
+                        let known = resolved.get(to);
+                        if let Some(known_location) = known {
+                            Some(*known_location)
+                        } else {
+                            if seen.contains(to) {
+                                None
+                            } else {
+                                seen.insert(to.to_string());
+
+                                let result =
+                                    search_node_step(from, graph, depth + 1, seen, resolved);
+
+                                if let Some((from_x, from_y)) = result {
+                                    let coord = (from_x + dx, from_y + dy);
+                                    resolved.insert(to.to_string(), coord);
+                                    Some(coord)
+                                } else {
+                                    seen.insert(to.to_string());
+                                    None
+                                }
+                            }
+                        }
+                    }
+                    Instruction::Between(_, a, b) => {
+                        let (a_x, a_y) = search_node_step(a, graph, depth + 1, seen, resolved)?;
+                        let (b_x, b_y) = search_node_step(b, graph, depth + 1, seen, resolved)?;
+                        Some(((a_x + b_x) / 2, (a_y + b_y) / 2))
+                    }
+                })
+                .next()
+        })
+        .flatten()
+}
+fn search_node(id: &str, graph: &HashMap<String, Vec<Instruction>>) -> Option<Coordinate> {
+    let mut resolved: LazyLock<HashMap<String, Coordinate>> = LazyLock::new(|| HashMap::new());
+    let mut seen = HashSet::new();
+    search_node_step(id, graph, 1, &mut seen, &mut resolved)
 }
 
 fn main() {
@@ -181,16 +261,29 @@ fn main() {
     if args.verbose {
         instructions.iter().for_each(|i| println!("{}", i));
     }
+    println!("{:>22}:   {:6} instructions", "Got", instructions.len());
     let graph = build_graph(&instructions);
-    match search_node("SHOVEL", &graph) {
-        Some((x, y)) => println!("Found! It is on [{},{}]", x, y),
-        None => println!("Failed to found SHOVEL"),
+    println!("{:>22}: {:6} entries", "Graph", graph.len());
+
+    if !args.part2 {
+        match search_node("SHOVEL", &graph) {
+            Some((x, y)) => println!("Found! It is on [{},{}]", x, y),
+            None => println!("Failed to found SHOVEL"),
+        }
+    } else {
+        match search_node("X", &graph) {
+            Some((x, y)) => println!("Found! It is on [{},{}]", x, y),
+            None => println!("Failed to found SHOVEL"),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{build_graph, parse_input, parse_input_line, search_node, Coordinate, Instruction};
+    use crate::{
+        build_graph, parse_input, parse_input_line, reverse_from_instructions, search_node,
+        Coordinate, Instruction,
+    };
 
     #[test]
     fn test_parse_test_input() {
@@ -210,6 +303,31 @@ mod tests {
         let (x, y) = coords.unwrap();
         assert_eq!(x, 10185);
         assert_eq!(y, 13797);
+    }
+
+    #[test]
+    fn test_search_node_input() {
+        let instructions = parse_input("../input.txt").unwrap();
+        assert_eq!(instructions.len(), 813);
+        let graph = build_graph(&instructions);
+        let coords: Option<Coordinate> = search_node("SHOVEL", &graph);
+        assert!(coords.is_some());
+        let (x, y) = coords.unwrap();
+        assert_eq!(x, 14500);
+        assert_eq!(y, 16325);
+    }
+
+    #[test]
+    fn test_search_node_x_input() {
+        let instructions = parse_input("../input.txt").unwrap();
+        assert_eq!(instructions.len(), 813);
+
+        let graph = build_graph(&instructions);
+        let coords: Option<Coordinate> = search_node("X", &graph);
+        assert!(coords.is_some());
+        let (x, y) = coords.unwrap();
+        assert_eq!(x, 14500);
+        assert_eq!(y, 16325);
     }
 
     #[test]
