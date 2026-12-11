@@ -14,6 +14,8 @@ use std::process::exit;
 struct Args {
     #[arg(help = "file to read input from")]
     input_file: String,
+    #[arg(short, long, help = "print additional information")]
+    verbose: bool,
 }
 
 #[derive(Debug)]
@@ -88,7 +90,11 @@ fn main() {
         }
     };
 
-    println!("Input: {:?}", input);
+    if args.verbose {
+        println!("Input: {:?}", input);
+    }
+    let password = generate_password(input);
+    println!("Pasword: {}", password);
 }
 
 #[cfg(test)]
