@@ -61,6 +61,22 @@ fn parse_input(file: &str) -> Result<InputData, Box<dyn Error>> {
         password_length: pwd_len.expect("password length should have been read"),
     })
 }
+
+fn generate_password(input: InputData) -> String {
+    let mut password_stream = input.seed;
+    let mut n: usize = 1;
+    while password_stream.len() < input.password_start as usize + input.password_length {
+        let substr: String = password_stream.chars().skip(n - 1).take(n).collect();
+        password_stream.push_str(substr.chars().rev().collect::<String>().as_str());
+        n += 1;
+    }
+    let password: String = password_stream
+        .chars()
+        .skip(input.password_start as usize - 1)
+        .take(input.password_length)
+        .collect();
+    password
+}
 fn main() {
     env_logger::init();
     let args = Args::parse();
@@ -73,4 +89,20 @@ fn main() {
     };
 
     println!("Input: {:?}", input);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{generate_password, InputData};
+
+    #[test]
+    fn test_generate_password() {
+        let input = InputData {
+            seed: "abcde".to_string(),
+            password_start: 60,
+            password_length: 8,
+        };
+        let pasword = generate_password(input);
+        assert_eq!(pasword, "dceacbed");
+    }
 }
