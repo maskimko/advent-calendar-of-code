@@ -209,6 +209,58 @@ fn build_graph(instructions: &[Instruction]) -> HashMap<String, Vec<Instruction>
     mapping
 }
 //TODO: Make a monotonic iterative search approach
+
+
+fn resolve_all( instructions : Vec<Instruction>) -> HashMap<String,Coordinate> {
+    let mut known_mapping : HashMap<String, Coordinate>= HashMap::new(); 
+    let mut left_to_be_resolved = instructions.clone();
+    let mut round = 0;
+    loop {
+        round +=1 ;
+    let mut yet_unresolved = vec![];
+    for instruction in left_to_be_resolved.iter(){
+        if known_mapping.contains_key(instruction.id()) {
+            continue;
+        }
+        match instruction {
+           Instruction::At(id, x, y) => {
+               known_mapping.insert(id.to_string(), (*x,*y));
+           },
+           Instruction::From(to, dx, dy, from) => {
+               if let Some((fx,fy)) = known_mapping.get(from) {
+                   known_mapping.insert(to.to_string(), (dx+fx, dy+fy)); 
+               } else {
+                   yet_unresolved.push(instruction.clone());
+               }
+           },
+           Instruction::Between(bid, a, b) => {
+                if let Some((ax,ay)) = known_mapping.get(a) && let Some((bx,by)) = known_mapping.get(b) {
+                        known_mapping.insert(bid.to_string(), ((ax + bx) / 2, (ay + by) / 2));
+                } else {
+                    yet_unresolved.push(instruction.clone());
+                }
+           },
+           Instruction::ExtrapolateFrom(eid, c, b) => {
+
+                if let Some((cx,cy)) = known_mapping.get(c) && let Some((bx,by)) = known_mapping.get(b) {
+                         known_mapping.insert(eid.to_string(),((2 * cx - bx), (2 * cy - by)));
+                } else {
+                    yet_unresolved.push(instruction.clone());
+                }
+           }
+        }
+    }
+    debug!("after round {} resolved {}(+{}) instructions, and left {} ones", round, known_mapping.len(), left_to_be_resolved.len() - yet_unresolved.len(), yet_unresolved.len());
+    if yet_unresolved.len() == left_to_be_resolved.len() {
+        info!("no progress have been made on round {}. There is still {} unresolved instructions", round, yet_unresolved.len());
+        break;
+    }
+    left_to_be_resolved = yet_unresolved;
+    }
+
+    known_mapping
+}
+
 fn search_node_step(
     id: &str,
     graph: &HashMap<String, Vec<Instruction>>,
@@ -340,7 +392,8 @@ fn main() {
             None => println!("Failed to found SHOVEL"),
         }
     } else {
-        match search_node("X", &graph) {
+        let known = resolve_all(instructions);
+        match known.get("X"){
             Some((x, y)) => println!("Found! It is on [{},{}]", x, y),
             None => println!("Failed to found X"),
         }
